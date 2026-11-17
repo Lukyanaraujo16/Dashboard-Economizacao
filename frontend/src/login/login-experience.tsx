@@ -15,7 +15,6 @@ import {
   Stack,
   Typography,
 } from '../components/ui';
-import { IconGauge, IconShield, IconZap } from '../components/ui/icons';
 import { login, LoginRequestError } from '../services/auth/login';
 import { ThemeProvider, useTheme } from '../theme';
 import type { ResolvedColorScheme, TenantBrandingInput } from '../theme/types/theme';
@@ -29,40 +28,6 @@ import styles from './login-experience.module.css';
 import { PlatformBrandMark } from './platform-brand-mark';
 
 const DEFAULT_LOGIN_BRAND_NAME = 'Economização';
-
-type HighlightIconKind = 'control' | 'security' | 'performance';
-
-const HIGHLIGHTS: ReadonlyArray<{
-  title: string;
-  description: string;
-  icon: HighlightIconKind;
-}> = [
-  {
-    title: 'Controle inteligente',
-    description: 'Visão clara da operação financeira, sem ruído.',
-    icon: 'control',
-  },
-  {
-    title: 'Segurança',
-    description: 'Acesso protegido e isolamento multiempresa.',
-    icon: 'security',
-  },
-  {
-    title: 'Performance',
-    description: 'Decisões rápidas com indicadores confiáveis.',
-    icon: 'performance',
-  },
-];
-
-function HighlightIcon({ kind }: { readonly kind: HighlightIconKind }) {
-  if (kind === 'control') {
-    return <IconGauge size={18} />;
-  }
-  if (kind === 'security') {
-    return <IconShield size={18} />;
-  }
-  return <IconZap size={18} />;
-}
 
 function LoginShell({
   children,
@@ -222,70 +187,7 @@ export function LoginExperience({
           </div>
         ) : null}
 
-        <main className={styles.layout}>
-          <section className={styles.brandColumn} aria-label="Experiência da marca">
-            <div className={styles.brandInner}>
-              <div className={styles.brandIntro}>
-                <div className={styles.brandLockup}>
-                  <div className={styles.logoRow} data-testid="login-institutional-lockup">
-                    <PlatformBrandMark
-                      size={52}
-                      variant="compact"
-                      logoUrl={brandIconUrl}
-                      decorative
-                      className={styles.brandMark}
-                    />
-                    <div className={styles.brandText}>
-                      <Typography as="span" variant="heading" className={styles.brandName}>
-                        {resolvedBrandName}
-                      </Typography>
-                      <Typography as="span" variant="caption" className={styles.brandTag}>
-                        Dashboard financeiro
-                      </Typography>
-                    </div>
-                  </div>
-                  <span className={styles.brandAccentRule} aria-hidden="true" />
-                </div>
-
-                <Stack gap={5} className={styles.brandCopyBlock}>
-                  <Typography as="h1" variant="display" className={styles.brandHeadline}>
-                    <span className={styles.headlineDesktop}>
-                      Inteligência financeira
-                      <br />
-                      com silêncio visual.
-                    </span>
-                    <span className={styles.headlineMobile}>Inteligência financeira.</span>
-                  </Typography>
-                  <Typography variant="body" className={styles.brandCopy}>
-                    <span className={styles.copyDesktop}>
-                      A entrada da plataforma para decisões precisas, clareza operacional e
-                      confiança em cada indicador.
-                    </span>
-                    <span className={styles.copyMobile}>Acesse sua conta para continuar.</span>
-                  </Typography>
-                </Stack>
-              </div>
-
-              <Stack gap={3} className={styles.highlights}>
-                {HIGHLIGHTS.map((item) => (
-                  <Card key={item.title} className={styles.highlightCard}>
-                    <Stack direction="horizontal" gap={3} align="start">
-                      <span className={styles.highlightIcon} aria-hidden="true">
-                        <HighlightIcon kind={item.icon} />
-                      </span>
-                      <Stack gap={1} className={styles.highlightCopy}>
-                        <Typography as="h3" variant="label" className={styles.highlightTitle}>
-                          {item.title}
-                        </Typography>
-                        <Typography variant="caption">{item.description}</Typography>
-                      </Stack>
-                    </Stack>
-                  </Card>
-                ))}
-              </Stack>
-            </div>
-          </section>
-
+        <main className={`${styles.layout} ${styles.layoutCentered}`}>
           <section className={styles.authColumn} aria-label="Acesso">
             <Card variant="elevated" className={styles.authCard}>
               <Stack gap={6} className={styles.authStack}>

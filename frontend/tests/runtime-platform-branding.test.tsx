@@ -109,7 +109,6 @@ describe('RuntimePlatformBrandingProvider (1.5E)', () => {
       },
     );
 
-    expect(await screen.findByText('Marca Pública')).toBeTruthy();
     await waitFor(() => {
       expect(document.title).toBe('Marca Pública');
     });
@@ -135,6 +134,7 @@ describe('RuntimePlatformBrandingProvider (1.5E)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('platform-status').textContent).toBe('error');
     });
-    expect(await screen.findByText('Economização')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /bem-vindo de volta/i })).toBeTruthy();
+    expect(document.title).not.toBe('Marca Pública');
   });
 });

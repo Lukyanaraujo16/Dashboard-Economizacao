@@ -809,3 +809,20 @@
     }
   }
 }
+
+/* Login somente com o card de acesso, centralizado em todas as larguras. */
+.layout.layoutCentered {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: center;
+}
+
+.layoutCentered .authColumn {
+  justify-content: center;
+  padding-inline-start: 0;
+}
+
+.layoutCentered .authCard {
+  transform: none;
+  animation-name: loginCard;
+}

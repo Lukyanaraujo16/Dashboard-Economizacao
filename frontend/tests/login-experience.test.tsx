@@ -34,19 +34,21 @@ beforeEach(() => {
 });
 
 describe('LoginExperience (visual freeze)', () => {
-  it('renderiza hierarquia de marca e card de acesso', () => {
-    renderWithAuth(<LoginExperience />);
+  it('renderiza somente o card de acesso, sem coluna de marca', () => {
+    const { container } = renderWithAuth(<LoginExperience />);
 
     expect(screen.getByRole('main')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: /inteligência financeira/i })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /inteligência financeira/i })).toBeNull();
+    expect(screen.queryByText('Controle inteligente')).toBeNull();
+    expect(screen.queryByText('Segurança')).toBeNull();
+    expect(screen.queryByText('Performance')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Experiência da marca' })).toBeNull();
+    expect(container.querySelector('[data-testid="login-institutional-lockup"]')).toBeNull();
     expect(screen.getByRole('heading', { name: /bem-vindo de volta/i })).toBeTruthy();
     expect(screen.getByLabelText(/e-mail/i)).toBeTruthy();
     expect(screen.getByLabelText(/^senha/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Entrar' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Esqueci minha senha' })).toBeTruthy();
-    expect(screen.getByText('Controle inteligente')).toBeTruthy();
-    expect(screen.getByText('Segurança')).toBeTruthy();
-    expect(screen.getByText('Performance')).toBeTruthy();
   });
 
   it('leva Esqueci minha senha para a recuperação assistida', () => {
@@ -94,11 +96,6 @@ describe('LoginExperience (visual freeze)', () => {
     expect(localStorage.getItem('dashboard-economizacao:theme-preference')).toBe('dark');
   });
 
-  it('usa brandName customizado quando informado', () => {
-    renderWithAuth(<LoginExperience brandName="Marca Custom" />);
-    expect(screen.getByText('Marca Custom')).toBeTruthy();
-  });
-
   it('usa placeholder de marca preparado para asset futuro', () => {
     const { container, getCurrentUserAction, logoutAction } = renderWithAuth(<LoginExperience />);
     expect(container.querySelector('[data-brand-placeholder="true"]')).toBeTruthy();
@@ -108,21 +105,12 @@ describe('LoginExperience (visual freeze)', () => {
       getCurrentUserAction,
       logoutAction,
     });
-    expect(withLogo.container.querySelector('[data-brand-role="logo"]')).toBeTruthy();
-    expect(withLogo.container.querySelector('img[src="/brand/future-logo.svg"]')).toBeTruthy();
-    expect(
-      withLogo.container
-        .querySelector('[data-testid="login-institutional-lockup"]')
-        ?.querySelector('[data-brand-placeholder="true"]'),
-    ).toBeTruthy();
-    expect(
-      withLogo.container
-        .querySelector('[data-testid="login-institutional-lockup"]')
-        ?.querySelector('img[src="/brand/future-logo.svg"]'),
-    ).toBeNull();
+    const card = withLogo.container.querySelector('[data-testid="login-primary-logo"]');
+    expect(card?.querySelector('[data-brand-role="logo"]')).toBeTruthy();
+    expect(card?.querySelector('img[src="/brand/future-logo.svg"]')).toBeTruthy();
   });
 
-  it('ícone compacto não reutiliza a logo principal', () => {
+  it('card usa a logo principal, não o ícone compacto', () => {
     const { container } = renderWithAuth(
       <LoginExperience
         brandLogoUrl="/brand/logo-horizontal.png"
@@ -130,10 +118,7 @@ describe('LoginExperience (visual freeze)', () => {
       />,
     );
 
-    const lockup = container.querySelector('[data-testid="login-institutional-lockup"]');
     const card = container.querySelector('[data-testid="login-primary-logo"]');
-    expect(lockup?.querySelector('img[src="/brand/icon-square.png"]')).toBeTruthy();
-    expect(lockup?.querySelector('img[src="/brand/logo-horizontal.png"]')).toBeNull();
     expect(card?.querySelector('img[src="/brand/logo-horizontal.png"]')).toBeTruthy();
     expect(card?.querySelector('img[src="/brand/icon-square.png"]')).toBeNull();
     expect(container.querySelector('img[src=""]')).toBeNull();
@@ -158,8 +143,8 @@ describe('LoginExperience (visual freeze)', () => {
       container.querySelectorAll('img:not([src="/brand/lukyan-araujo-mark.png"])'),
     ).toHaveLength(0);
     expect(
-      container.querySelectorAll('[data-brand-placeholder="true"]').length,
-    ).toBeGreaterThanOrEqual(2);
+      container.querySelector('[data-testid="login-primary-logo"] [data-brand-placeholder="true"]'),
+    ).toBeTruthy();
   });
 });
 
