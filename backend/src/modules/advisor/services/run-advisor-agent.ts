@@ -21,15 +21,30 @@ export const ADVISOR_AGENT_EMPTY_ANSWER =
   'Não consegui concluir a análise agora. Pode reformular ou detalhar um pouco mais a pergunta?';
 
 /** Blocos do turno atual. Histórico vai como turnos reais; instruções legadas saem. */
-const AGENT_DROPPED_BLOCKS = new Set(['PLATFORM_INSTRUCTIONS', 'CONVERSATION_HISTORY', 'ANALYTICAL_FACTS']);
+// UI_CONTEXT legado dá precedência ao mês da tela sobre o mês corrente; o agente recebe isso nas instruções.
+const AGENT_DROPPED_BLOCKS = new Set([
+  'PLATFORM_INSTRUCTIONS',
+  'CONVERSATION_HISTORY',
+  'ANALYTICAL_FACTS',
+  'UI_CONTEXT',
+]);
 
+/**
+ * FINANCIAL_FACTS pré-carregado é do mês aberto na Dashboard. Fora do mês corrente ele fazia
+ * "este mês" ser respondido com outro mês sem consulta; nesse caso o agente consulta via tool.
+ */
 export function buildAdvisorAgentBlocks(
   blocks: readonly AdvisorContextBlock[],
   instructions: string,
+  options: { readonly keepMonthFacts: boolean } = { keepMonthFacts: true },
 ): AdvisorContextBlock[] {
   return [
     { type: 'PLATFORM_INSTRUCTIONS', content: instructions, trustLevel: 'PLATFORM' },
-    ...blocks.filter((block) => !AGENT_DROPPED_BLOCKS.has(block.type)),
+    ...blocks.filter(
+      (block) =>
+        !AGENT_DROPPED_BLOCKS.has(block.type) &&
+        (options.keepMonthFacts || block.type !== 'FINANCIAL_FACTS'),
+    ),
   ];
 }
 

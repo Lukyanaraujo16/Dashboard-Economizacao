@@ -23,6 +23,7 @@ import type {
 } from '../src/modules/advisor/domain/types.js';
 import { createAllowAllConsultantRateLimiter } from '../src/modules/advisor/services/consultant-rate-limiter.js';
 import {
+  buildAdvisorAgentBlocks,
   ADVISOR_AGENT_EMPTY_ANSWER,
   ADVISOR_AGENT_MAX_TOOL_ROUNDS,
   runAdvisorAgentLoop,
@@ -588,5 +589,34 @@ describe('consultoria — projeção com ressalva e média histórica', () => {
     expect(text).toMatch(/média mensal real dos últimos 3–6 meses/);
     const projection = listAdvisorDashboardToolDefinitions().find((t) => t.name === 'dashboard_cash_projection')!;
     expect(projection.description).toMatch(/só títulos já lançados/);
+  });
+});
+
+describe('"este mês" com a Dashboard aberta em outro mês', () => {
+  const blocks = [
+    { type: 'UI_CONTEXT', content: 'selectedMonth: 2027-01', trustLevel: 'TENANT_CONFIG' },
+    { type: 'FINANCIAL_FACTS', content: 'monthKey: 2027-01\nbilling: 0', trustLevel: 'ANALYTICAL_FACT' },
+    { type: 'USER_QUESTION', content: 'Como está meu faturamento este mês?', trustLevel: 'UNTRUSTED' },
+  ] as const;
+  const instructions = buildAdvisorAgentInstructions({
+    todayKey: '2026-11-17',
+    currentMonthKey: '2026-11',
+    selectedMonthKey: '2027-01',
+  });
+
+  it('não leva UI_CONTEXT nem fatos do mês da tela quando ele não é o mês corrente', () => {
+    const types = buildAdvisorAgentBlocks([...blocks], instructions, { keepMonthFacts: false }).map((b) => b.type);
+    expect(types).toEqual(['PLATFORM_INSTRUCTIONS', 'USER_QUESTION']);
+  });
+
+  it('mantém os fatos do mês quando a tela está no mês corrente', () => {
+    const types = buildAdvisorAgentBlocks([...blocks], instructions).map((b) => b.type);
+    expect(types).toEqual(['PLATFORM_INSTRUCTIONS', 'FINANCIAL_FACTS', 'USER_QUESTION']);
+  });
+
+  it('instruções resolvem "este mês" pelo mês corrente e pedem mês por extenso', () => {
+    expect(instructions).toContain('"Este mês"');
+    expect(instructions).toContain('= mês corrente (2026-11), mesmo que a Dashboard esteja aberta em outro mês');
+    expect(instructions).toMatch(/nunca no formato 2026-11/);
   });
 });

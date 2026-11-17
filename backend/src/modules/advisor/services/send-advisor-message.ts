@@ -1918,6 +1918,12 @@ export function createSendAdvisorMessage(deps: SendAdvisorMessageDependencies) {
 
 export type SendAdvisorMessage = ReturnType<typeof createSendAdvisorMessage>;
 
+const AGENT_PERIOD_ARG_KEYS = ['month', 'monthKey', 'endMonthKey', 'months', 'from', 'to', 'date', 'horizon'];
+
+function pickPeriodArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).filter(([key]) => AGENT_PERIOD_ARG_KEYS.includes(key)));
+}
+
 type RecordAdvisorTrail = (input: {
   readonly consultantMessageId: string | null;
   readonly runId: string | null;
@@ -1984,6 +1990,7 @@ async function answerWithAdvisorAgent(input: {
       currentMonthKey,
       selectedMonthKey: built.monthKey,
     }),
+    { keepMonthFacts: built.monthKey === currentMonthKey },
   );
 
   let run = await deps.runs.createRun(tenantId, {
@@ -2027,6 +2034,15 @@ async function answerWithAdvisorAgent(input: {
         conversationId: input.conversationId,
         toolRounds: roundCount,
         toolCalls: result.rounds.map((round) => round.calls.map((call) => call.name)),
+        // Só chaves de período: diagnóstico de mês sem expor filtros/nomes.
+        toolPeriods: result.rounds.flatMap((round) =>
+          round.calls.map((call) => ({
+            name: call.name,
+            ...pickPeriodArgs(call.arguments),
+          })),
+        ),
+        currentMonthKey,
+        selectedMonthKey: built.monthKey,
         historyTurns: conversation.length,
       }),
     );
