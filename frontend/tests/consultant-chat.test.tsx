@@ -162,6 +162,16 @@ beforeEach(() => {
 });
 
 describe('chat do Consultor', () => {
+  it('nome global (Alfred) aparece sem artigo de gênero fixo na saudação e no campo', async () => {
+    vi.mocked(getConsultantStatus).mockResolvedValue({ status: 'ACTIVE', consultantName: 'Alfred' });
+    vi.mocked(listConsultantConversations).mockResolvedValue([]);
+    renderChat();
+    fireEvent.click(await screen.findByRole('button', { name: /Falar com Alfred/ }));
+    expect(await screen.findByText('Olá! Eu sou Alfred')).toBeTruthy();
+    expect(screen.getByLabelText('Mensagem para Alfred')).toBeTruthy();
+    expect(screen.queryByText(/sou a Alfred|para o Alfred/)).toBeNull();
+  });
+
   it('abre e fecha o painel', async () => {
     renderChat();
 

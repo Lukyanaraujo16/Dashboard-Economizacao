@@ -95,6 +95,8 @@ const AUDIT_ACTION_OPTIONS = [
   { value: 'platform_branding.favicon_updated', label: 'Favicon da plataforma' },
   { value: 'platform_branding.favicon_removed', label: 'Favicon da plataforma removido' },
   { value: 'consultant.settings_updated', label: 'Consultor configurado' },
+  { value: 'consultant.global_settings_updated', label: 'Consultor global atualizado' },
+  { value: 'consultant.global_settings_restored', label: 'Consultor global restaurado' },
   { value: 'consultant.provider_credential_set', label: 'Credencial do Consultor definida' },
   { value: 'consultant.provider_credential_removed', label: 'Credencial do Consultor removida' },
   { value: 'knowledge_entry.created', label: 'Conhecimento criado' },

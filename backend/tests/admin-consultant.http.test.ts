@@ -40,6 +40,13 @@ const ANTHROPIC_MODEL = AI_PROVIDER_MODEL_CATALOG.ANTHROPIC.models[0];
 const SETTINGS_PUBLIC_KEYS = [
   'configured',
   'status',
+  'disabledReason',
+  'companyName',
+  'consultantEnabled',
+  'proactiveEnabled',
+  'proactiveEffective',
+  'hasTenantComplements',
+  'settingsVersion',
   'provider',
   'model',
   'consultantName',
@@ -49,8 +56,33 @@ const SETTINGS_PUBLIC_KEYS = [
   'tonePreset',
   'tone',
   'emojiPreference',
+  'globalEnabled',
   'updatedAt',
 ] as const;
+
+const GLOBAL_PUBLIC_KEYS = [
+  'version',
+  'enabled',
+  'provider',
+  'model',
+  'consultantName',
+  'tonePreset',
+  'tone',
+  'emojiPreference',
+  'guidelines',
+  'updatedAt',
+] as const;
+
+const APPROVED_GLOBAL = {
+  enabled: true,
+  provider: 'OPENAI',
+  model: 'gpt-5.4-mini',
+  consultantName: 'Alfred',
+  tonePreset: 'CONSULTIVO',
+  tone: null,
+  emojiPreference: 'MODERATE',
+  guidelines: null,
+} as const;
 
 const apps = new Set<Awaited<ReturnType<typeof buildApp>>>();
 const prisma = getPrismaClient();
@@ -272,7 +304,7 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
   });
 
   describe('GET/PUT /admin/tenants/:tenantId/consultant', () => {
-    it('retorna NÃO configurado sem criar settings', async () => {
+    it('empresa sem ai_tenant_settings herda o global: ACTIVE, Alfred e nome oficial, sem criar linha', async () => {
       const tenant = await tenants.create({
         name: 'consultant-empty',
         displayName: 'Consultant Empty',
@@ -291,24 +323,32 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
       const body = response.json();
       expect(Object.keys(body).sort()).toEqual([...SETTINGS_PUBLIC_KEYS].sort());
       expect(body).toEqual({
-        configured: false,
-        status: 'NOT_CONFIGURED',
-        provider: null,
-        model: null,
-        consultantName: null,
+        configured: true,
+        status: 'ACTIVE',
+        disabledReason: null,
+        companyName: 'Consultant Empty',
+        consultantEnabled: true,
+        proactiveEnabled: false,
+        proactiveEffective: false,
+        hasTenantComplements: false,
+        settingsVersion: null,
+        provider: 'OPENAI',
+        model: 'gpt-5.4-mini',
+        consultantName: 'Alfred',
         businessSegment: null,
         businessDescription: null,
         adminPrompt: null,
-        tonePreset: null,
+        tonePreset: 'CONSULTIVO',
         tone: null,
-        emojiPreference: null,
+        emojiPreference: 'MODERATE',
+        globalEnabled: true,
         updatedAt: null,
       });
       expectNoSecretLeak(body);
       expect(await prisma.aiTenantSettings.count({ where: { tenantId: tenant.id } })).toBe(0);
     });
 
-    it('faz upsert OPENAI e ANTHROPIC com models da allowlist', async () => {
+    it('salva complementos e interruptores sem tocar provider/model/nome/tom globais', async () => {
       const tenant = await tenants.create({
         name: 'consultant-upsert',
         displayName: 'Consultant Upsert',
@@ -317,57 +357,79 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
       const app = await buildTestApp();
       const cookie = await loginAs(app, 'admin-upsert@api.test');
 
-      const openai = await app.inject({
+      const saved = await app.inject({
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
         payload: {
-          status: 'ACTIVE',
-          provider: 'OPENAI',
-          model: OPENAI_MODEL,
           businessSegment: 'Clínica',
           businessDescription: 'Atendimento',
           adminPrompt: 'Seja objetivo',
-          tone: 'Formal',
         },
       });
-      expect(openai.statusCode).toBe(200);
-      const openaiBody = openai.json();
-      expect(openaiBody).toMatchObject({
-        configured: true,
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({
         status: 'ACTIVE',
+        consultantEnabled: true,
+        proactiveEnabled: false,
+        hasTenantComplements: true,
         provider: 'OPENAI',
-        model: OPENAI_MODEL,
+        model: 'gpt-5.4-mini',
+        consultantName: 'Alfred',
         businessSegment: 'Clínica',
         businessDescription: 'Atendimento',
         adminPrompt: 'Seja objetivo',
-        tone: 'Formal',
       });
-      expect(typeof openaiBody.updatedAt).toBe('string');
-      expectNoSecretLeak(openaiBody);
+      expectNoSecretLeak(saved.json());
 
-      const anthropic = await app.inject({
+      const disabled = await app.inject({
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
-        payload: {
-          status: 'DISABLED',
-          provider: 'ANTHROPIC',
-          model: ANTHROPIC_MODEL,
-        },
+        payload: { consultantEnabled: false },
       });
-      expect(anthropic.statusCode).toBe(200);
-      expect(anthropic.json()).toMatchObject({
-        configured: true,
+      expect(disabled.statusCode).toBe(200);
+      expect(disabled.json()).toMatchObject({
         status: 'DISABLED',
-        provider: 'ANTHROPIC',
-        model: ANTHROPIC_MODEL,
+        disabledReason: 'TENANT',
+        consultantEnabled: false,
+        businessSegment: 'Clínica',
+        adminPrompt: 'Seja objetivo',
       });
-      expectNoSecretLeak(anthropic.json());
+
+      const raw = await prisma.aiTenantSettings.findUniqueOrThrow({ where: { tenantId: tenant.id } });
+      // Colunas legadas recebem sombra do global (rollback) e status acompanha o interruptor.
+      expect(raw).toMatchObject({
+        provider: 'OPENAI',
+        model: 'gpt-5.4-mini',
+        consultantName: 'Alfred',
+        status: 'DISABLED',
+        consultantEnabled: false,
+        proactiveEnabled: false,
+      });
+
+      const legacyAlias = await app.inject({
+        method: 'PUT',
+        url: `/admin/tenants/${tenant.id}/consultant`,
+        headers: { cookie },
+        payload: { status: 'ACTIVE' },
+      });
+      expect(legacyAlias.statusCode).toBe(200);
+      expect(legacyAlias.json()).toMatchObject({ status: 'ACTIVE', consultantEnabled: true });
       expect(await prisma.aiTenantSettings.count({ where: { tenantId: tenant.id } })).toBe(1);
+
+      const audits = await prisma.auditLog.findMany({
+        where: { action: 'consultant.settings_updated', tenantId: tenant.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(audits).toHaveLength(3);
+      expect(audits[1]?.metadata).toMatchObject({
+        consultantEnabledBefore: true,
+        consultantEnabledAfter: false,
+      });
     });
 
-    it('rejeita provider/model inválido', async () => {
+    it('recusa campos globais (managed_globally) sem sobrescrever o global em silêncio', async () => {
       const tenant = await tenants.create({
         name: 'consultant-invalid-model',
         displayName: 'Consultant Invalid',
@@ -376,32 +438,36 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
       const app = await buildTestApp();
       const cookie = await loginAs(app, 'admin-invalid-model@api.test');
 
-      const invalidModel = await app.inject({
+      const legacyClient = await app.inject({
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
         payload: {
           status: 'ACTIVE',
-          provider: 'OPENAI',
-          model: 'modelo-nao-permitido',
+          provider: 'ANTHROPIC',
+          model: ANTHROPIC_MODEL,
+          consultantName: 'Outro',
+          tonePreset: 'AMIGAVEL',
+          emojiPreference: 'FREE',
         },
       });
-      expect([400, 422]).toContain(invalidModel.statusCode);
-      expect(invalidModel.json().error.code).toBe('VALIDATION_ERROR');
-
-      const invalidProvider = await app.inject({
-        method: 'PUT',
-        url: `/admin/tenants/${tenant.id}/consultant`,
-        headers: { cookie },
-        payload: {
-          status: 'ACTIVE',
-          provider: 'GEMINI',
-          model: OPENAI_MODEL,
-        },
-      });
-      expect([400, 422]).toContain(invalidProvider.statusCode);
-      expect(invalidProvider.json().error.code).toBe('VALIDATION_ERROR');
+      expect(legacyClient.statusCode).toBe(422);
+      const fields = legacyClient
+        .json()
+        .error.details.filter((d: { issue: string }) => d.issue === 'managed_globally')
+        .map((d: { field: string }) => d.field)
+        .sort();
+      expect(fields).toEqual(['consultantName', 'emojiPreference', 'model', 'provider', 'tonePreset']);
       expect(await prisma.aiTenantSettings.count({ where: { tenantId: tenant.id } })).toBe(0);
+      expect(await prisma.aiPlatformConsultantSettings.count()).toBe(0);
+
+      const invalidToggle = await app.inject({
+        method: 'PUT',
+        url: `/admin/tenants/${tenant.id}/consultant`,
+        headers: { cookie },
+        payload: { proactiveEnabled: 'sim' },
+      });
+      expect(invalidToggle.statusCode).toBe(422);
     });
 
     it('rejeita body com tenantId e nunca aceita/retorna apiKey', async () => {
@@ -417,12 +483,7 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
-        payload: {
-          status: 'ACTIVE',
-          provider: 'OPENAI',
-          model: OPENAI_MODEL,
-          tenantId: tenant.id,
-        },
+        payload: { consultantEnabled: true, tenantId: tenant.id },
       });
       expect(withTenantId.statusCode).toBe(422);
       expect(withTenantId.json().error.details?.some((d: { field: string }) => d.field === 'tenantId')).toBe(
@@ -433,12 +494,7 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
-        payload: {
-          status: 'ACTIVE',
-          provider: 'OPENAI',
-          model: OPENAI_MODEL,
-          apiKey: 'sk-should-never-persist',
-        },
+        payload: { consultantEnabled: true, apiKey: 'sk-should-never-persist' },
       });
       expect(withApiKey.statusCode).toBe(422);
       expect(withApiKey.json().error.details?.some((d: { field: string }) => d.field === 'apiKey')).toBe(
@@ -449,46 +505,274 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
         method: 'PUT',
         url: `/admin/tenants/${tenant.id}/consultant`,
         headers: { cookie },
-        payload: {
-          status: 'ACTIVE',
-          provider: 'OPENAI',
-          model: OPENAI_MODEL,
-        },
+        payload: { consultantEnabled: true },
       });
       expect(created.statusCode).toBe(200);
       expectNoSecretLeak(created.json());
       expect(Object.keys(created.json()).sort()).toEqual([...SETTINGS_PUBLIC_KEYS].sort());
 
-      const fetched = await app.inject({
-        method: 'GET',
-        url: `/admin/tenants/${tenant.id}/consultant`,
-        headers: { cookie },
-      });
-      expect(fetched.statusCode).toBe(200);
-      expectNoSecretLeak(fetched.json());
-      expect(Object.keys(fetched.json()).sort()).toEqual([...SETTINGS_PUBLIC_KEYS].sort());
-
       const raw = await prisma.aiTenantSettings.findUnique({ where: { tenantId: tenant.id } });
       expect(JSON.stringify(raw)).not.toMatch(/sk-|api[_]?key/i);
     });
 
-    it('retorna 404 para tenant inexistente no PUT', async () => {
+    it('retorna 404 para tenant inexistente no GET e no PUT', async () => {
       await createPlatformUser({ email: 'admin-missing@api.test', role: 'ADMIN' });
       const app = await buildTestApp();
       const cookie = await loginAs(app, 'admin-missing@api.test');
 
-      const response = await app.inject({
+      const put = await app.inject({
         method: 'PUT',
         url: `/admin/tenants/${NON_EXISTENT_TENANT_ID}/consultant`,
         headers: { cookie },
+        payload: { consultantEnabled: true },
+      });
+      expect(put.statusCode).toBe(404);
+      expect(put.json().error.code).toBe('NOT_FOUND');
+
+      const get = await app.inject({
+        method: 'GET',
+        url: `/admin/tenants/${NON_EXISTENT_TENANT_ID}/consultant`,
+        headers: { cookie },
+      });
+      expect(get.statusCode).toBe(404);
+    });
+  });
+
+  describe('configuração global /admin/consultant/settings', () => {
+    it('sem linha persistida devolve os defaults aprovados (version null)', async () => {
+      await createPlatformUser({ email: 'admin-global-get@api.test', role: 'ADMIN' });
+      const app = await buildTestApp();
+      const cookie = await loginAs(app, 'admin-global-get@api.test');
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/admin/consultant/settings',
+        headers: { cookie },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(Object.keys(body).sort()).toEqual([...GLOBAL_PUBLIC_KEYS].sort());
+      expect(body).toEqual({ ...APPROVED_GLOBAL, version: null, updatedAt: null });
+      expectNoSecretLeak(body);
+    });
+
+    it('alteração global versiona, aplica a todas as empresas e restauração cria nova versão', async () => {
+      const tenantA = await tenants.create({ name: 'global-a', displayName: 'Empresa A' });
+      const tenantB = await tenants.create({ name: 'global-b', displayName: 'Empresa B' });
+      const admin = await createPlatformUser({ email: 'admin-global@api.test', role: 'ADMIN' });
+      const app = await buildTestApp();
+      const cookie = await loginAs(app, 'admin-global@api.test');
+
+      const v1 = await app.inject({
+        method: 'PUT',
+        url: '/admin/consultant/settings',
+        headers: { cookie },
+        payload: { ...APPROVED_GLOBAL },
+      });
+      expect(v1.statusCode).toBe(200);
+      expect(v1.json()).toMatchObject({ version: 1, consultantName: 'Alfred' });
+
+      const v2 = await app.inject({
+        method: 'PUT',
+        url: '/admin/consultant/settings',
+        headers: { cookie },
         payload: {
-          status: 'ACTIVE',
-          provider: 'OPENAI',
+          ...APPROVED_GLOBAL,
           model: OPENAI_MODEL,
+          consultantName: 'Bruna',
+          tonePreset: 'PERSONALIZADO',
+          tone: 'Tom próprio da plataforma',
+          emojiPreference: 'NONE',
+          guidelines: 'Diretriz global de teste',
         },
       });
-      expect(response.statusCode).toBe(404);
-      expect(response.json().error.code).toBe('NOT_FOUND');
+      expect(v2.statusCode).toBe(200);
+      expect(v2.json()).toMatchObject({
+        version: 2,
+        model: OPENAI_MODEL,
+        consultantName: 'Bruna',
+        tonePreset: 'PERSONALIZADO',
+        tone: 'Tom próprio da plataforma',
+        guidelines: 'Diretriz global de teste',
+      });
+
+      for (const tenant of [tenantA, tenantB]) {
+        const effective = await app.inject({
+          method: 'GET',
+          url: `/admin/tenants/${tenant.id}/consultant`,
+          headers: { cookie },
+        });
+        expect(effective.json()).toMatchObject({
+          consultantName: 'Bruna',
+          model: OPENAI_MODEL,
+          tonePreset: 'PERSONALIZADO',
+          emojiPreference: 'NONE',
+          settingsVersion: 2,
+          companyName: tenant.displayName,
+        });
+      }
+
+      const versions = await app.inject({
+        method: 'GET',
+        url: '/admin/consultant/settings/versions?limit=10',
+        headers: { cookie },
+      });
+      expect(versions.statusCode).toBe(200);
+      expect(versions.json().data.map((v: { version: number }) => v.version)).toEqual([2, 1]);
+      expect(versions.json().data[0]).toMatchObject({ createdByName: admin.name, restoredFromVersion: null });
+      expect(versions.json().pagination).toMatchObject({ total: 2, hasMore: false });
+
+      const restored = await app.inject({
+        method: 'POST',
+        url: '/admin/consultant/settings/versions/1/restore',
+        headers: { cookie },
+      });
+      expect(restored.statusCode).toBe(200);
+      expect(restored.json()).toMatchObject({ version: 3, consultantName: 'Alfred', guidelines: null });
+      expect(await prisma.aiPlatformConsultantSettingsVersion.count()).toBe(3);
+      const v3 = await prisma.aiPlatformConsultantSettingsVersion.findUniqueOrThrow({ where: { version: 3 } });
+      expect(v3).toMatchObject({ restoredFromVersion: 1, createdById: admin.id });
+
+      const audit = await prisma.auditLog.findMany({
+        where: { action: { in: ['consultant.global_settings_updated', 'consultant.global_settings_restored'] } },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(audit.map((row) => row.action)).toEqual([
+        'consultant.global_settings_updated',
+        'consultant.global_settings_updated',
+        'consultant.global_settings_restored',
+      ]);
+      expect(audit[1]?.metadata).toMatchObject({
+        fromVersion: 1,
+        toVersion: 2,
+        before: { consultantName: 'Alfred', tonePreset: 'CONSULTIVO' },
+        after: { consultantName: 'Bruna', tonePreset: 'PERSONALIZADO' },
+      });
+      expect(JSON.stringify(audit[1]?.metadata)).not.toContain('Diretriz global de teste');
+
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/admin/consultant/settings/versions/99/restore',
+        headers: { cookie },
+      });
+      expect(missing.statusCode).toBe(404);
+    });
+
+    it('desligamento global prevalece sobre o interruptor da empresa', async () => {
+      const tenant = await tenants.create({ name: 'global-off', displayName: 'Empresa Off' });
+      await createPlatformUser({ email: 'admin-global-off@api.test', role: 'ADMIN' });
+      const app = await buildTestApp();
+      const cookie = await loginAs(app, 'admin-global-off@api.test');
+
+      await app.inject({
+        method: 'PUT',
+        url: `/admin/tenants/${tenant.id}/consultant`,
+        headers: { cookie },
+        payload: { consultantEnabled: true, proactiveEnabled: true },
+      });
+      const off = await app.inject({
+        method: 'PUT',
+        url: '/admin/consultant/settings',
+        headers: { cookie },
+        payload: { ...APPROVED_GLOBAL, enabled: false },
+      });
+      expect(off.statusCode).toBe(200);
+
+      const effective = await app.inject({
+        method: 'GET',
+        url: `/admin/tenants/${tenant.id}/consultant`,
+        headers: { cookie },
+      });
+      expect(effective.json()).toMatchObject({
+        status: 'DISABLED',
+        disabledReason: 'GLOBAL',
+        consultantEnabled: true,
+        // Escolha da empresa preservada na tela; efetivo desligado pelo global.
+        proactiveEnabled: true,
+        proactiveEffective: false,
+        globalEnabled: false,
+      });
+    });
+
+    it('valida provider/model/nome/tom e exige tom personalizado quando PERSONALIZADO', async () => {
+      await createPlatformUser({ email: 'admin-global-invalid@api.test', role: 'ADMIN' });
+      const app = await buildTestApp();
+      const cookie = await loginAs(app, 'admin-global-invalid@api.test');
+
+      const cases = [
+        [{ ...APPROVED_GLOBAL, model: 'modelo-nao-permitido' }, 'model'],
+        [{ ...APPROVED_GLOBAL, provider: 'GEMINI' }, 'provider'],
+        [{ ...APPROVED_GLOBAL, consultantName: '<script>' }, 'consultantName'],
+        [{ ...APPROVED_GLOBAL, tonePreset: 'PERSONALIZADO', tone: '  ' }, 'tone'],
+        [{ ...APPROVED_GLOBAL, guidelines: 'x'.repeat(4_001) }, 'guidelines'],
+        [{ ...APPROVED_GLOBAL, tenantId: NON_EXISTENT_TENANT_ID }, 'tenantId'],
+      ] as const;
+      for (const [payload, field] of cases) {
+        const response = await app.inject({
+          method: 'PUT',
+          url: '/admin/consultant/settings',
+          headers: { cookie },
+          payload,
+        });
+        expect(response.statusCode, field).toBe(422);
+        expect(
+          response.json().error.details.some((d: { field: string }) => d.field === field),
+          field,
+        ).toBe(true);
+      }
+      expect(await prisma.aiPlatformConsultantSettings.count()).toBe(0);
+    });
+
+    it('SUPER_ADMIN também administra; USER e Support Mode recebem 403', async () => {
+      const tenant = await tenants.create({ name: 'global-roles', displayName: 'Global Roles' });
+      await createPlatformUser({ email: 'super-global@api.test', role: 'SUPER_ADMIN' });
+      await createPlatformUser({ email: 'user-global@api.test', role: 'USER', tenantId: tenant.id });
+      await createPlatformUser({ email: 'admin-support-global@api.test', role: 'ADMIN' });
+      const app = await buildTestApp();
+
+      const superCookie = await loginAs(app, 'super-global@api.test');
+      const superPut = await app.inject({
+        method: 'PUT',
+        url: '/admin/consultant/settings',
+        headers: { cookie: superCookie },
+        payload: { ...APPROVED_GLOBAL },
+      });
+      expect(superPut.statusCode).toBe(200);
+
+      const userCookie = await loginAs(app, 'user-global@api.test');
+      for (const request of [
+        { method: 'GET' as const, url: '/admin/consultant/settings' },
+        { method: 'PUT' as const, url: '/admin/consultant/settings', payload: { ...APPROVED_GLOBAL } },
+        { method: 'GET' as const, url: '/admin/consultant/settings/versions' },
+        { method: 'POST' as const, url: '/admin/consultant/settings/versions/1/restore' },
+      ]) {
+        const response = await app.inject({ ...request, headers: { cookie: userCookie } });
+        expect(response.statusCode, `${request.method} ${request.url}`).toBe(403);
+      }
+
+      const supportCookie = await loginAs(app, 'admin-support-global@api.test');
+      const enter = await app.inject({
+        method: 'POST',
+        url: '/auth/support/enter',
+        headers: { cookie: supportCookie, 'user-agent': 'admin-consultant-global-support' },
+        payload: { tenantId: tenant.id },
+      });
+      expect(enter.statusCode).toBe(200);
+      const supportPut = await app.inject({
+        method: 'PUT',
+        url: '/admin/consultant/settings',
+        headers: { cookie: supportCookie },
+        payload: { ...APPROVED_GLOBAL, consultantName: 'Suporte' },
+      });
+      expect(supportPut.statusCode).toBe(403);
+      const tenantPut = await app.inject({
+        method: 'PUT',
+        url: `/admin/tenants/${tenant.id}/consultant`,
+        headers: { cookie: supportCookie },
+        payload: { consultantEnabled: false },
+      });
+      expect(tenantPut.statusCode).toBe(403);
+      expect(await prisma.aiPlatformConsultantSettingsVersion.count()).toBe(1);
     });
   });
 

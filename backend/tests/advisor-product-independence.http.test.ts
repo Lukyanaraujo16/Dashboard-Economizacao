@@ -8,7 +8,7 @@ import {
   createUserRepository,
 } from '../src/modules/auth/index.js';
 import { buildSessionKeyPrefix } from '../src/modules/auth/session/redis-session-store.js';
-import { createAdvisorSettingsRepository } from '../src/modules/advisor/repositories/advisor-settings.repository.js';
+import { createTestConsultantSettings } from './helpers/consultant-settings.js';
 import { createTenantRepository } from '../src/modules/tenant/repositories/tenant.repository.js';
 import { cleanTestDatabase } from './helpers/test-database.js';
 
@@ -21,7 +21,7 @@ const prisma = getPrismaClient();
 const tenants = createTenantRepository(prisma);
 const users = createUserRepository(prisma);
 const credentials = createUserCredentialRepository(prisma);
-const settings = createAdvisorSettingsRepository(prisma);
+const consultantSettings = createTestConsultantSettings(prisma);
 const passwordHasher = createArgon2idPasswordHasher();
 
 beforeAll(() => {
@@ -106,7 +106,7 @@ describe('independência do produto quando a IA está degradada', () => {
       userId: user.id,
       passwordHash: await passwordHasher.hash(VALID_PASSWORD),
     });
-    await settings.upsertSettings(tenant.id, { provider: 'OPENAI', status: 'DISABLED' });
+    await consultantSettings.setTenant(tenant.id, { consultantEnabled: false });
 
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -117,7 +117,7 @@ describe('independência do produto quando a IA está degradada', () => {
       headers: { cookie },
     });
     expect(consultant.statusCode).toBe(200);
-    expect(consultant.json()).toEqual({ status: 'DISABLED', consultantName: 'Consultor' });
+    expect(consultant.json()).toEqual({ status: 'DISABLED', consultantName: 'Alfred' });
 
     const overview = await app.inject({
       method: 'GET',

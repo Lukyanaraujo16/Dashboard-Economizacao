@@ -23,6 +23,7 @@ import {
   ADVISOR_HISTORY_MESSAGE_LIMIT,
   formatAdvisorUiContextBlock,
   type AdvisorBuiltContext,
+  type AdvisorContextBlockType,
 } from '../domain/context-blocks.js';
 import { formatPresentedInsightFacts } from '../domain/presented-insight-context.js';
 import {
@@ -31,6 +32,7 @@ import {
   type AdvisorContextBlockDraft,
 } from '../domain/context-char-budget.js';
 import { resolveConsultantDisplayName } from '../domain/consultant-name.js';
+import { sanitizeCompanyNameForContext } from '../domain/effective-consultant-config.js';
 import { DEFAULT_EMOJI_PREFERENCE, resolveEmojiInstruction } from '../domain/emoji-preference.js';
 import { ADVISOR_PLATFORM_INSTRUCTIONS } from '../domain/platform-instructions.js';
 import {
@@ -43,8 +45,11 @@ import type {
   AiConversationRecord,
   AiKnowledgeEntryRecord,
   AiMessageRecord,
-  AiTenantSettingsRecord,
 } from '../domain/types.js';
+import type {
+  ConsultantSettingsSource,
+  ConsultantSettingsView,
+} from '../domain/effective-consultant-config.js';
 import { assertAdvisorTenantId } from '../repositories/assert-tenant-id.js';
 
 export type BuildAdvisorContextInput = {
@@ -57,12 +62,19 @@ export type BuildAdvisorContextInput = {
   readonly comparison?: AdvisorCashMonthComparison | null;
   readonly drilldown?: AdvisorDrilldownFacts | null;
   readonly now?: Date;
+  /**
+   * Instruções de plataforma efetivamente enviadas (modo agente). O orçamento de caracteres
+   * é calculado com elas; sem isso o texto legado (~22k) esvaziava TENANT_PROFILE/ADMIN/KNOWLEDGE.
+   * Ausente = instruções legadas do código.
+   */
+  readonly platformInstructions?: (context: { readonly monthKey: string }) => string;
+  /** Blocos que o chamador descarta: saem antes do orçamento para não consumir espaço. */
+  readonly omitBlocks?: ReadonlySet<AdvisorContextBlockType>;
 };
 
 export type BuildAdvisorContextDependencies = {
-  readonly settings: {
-    findSettingsByTenant(tenantId: string): Promise<AiTenantSettingsRecord | null>;
-  };
+  /** Configuração efetiva (global + tenant). Ver createEffectiveConsultantConfigResolver. */
+  readonly settings: ConsultantSettingsSource;
   readonly knowledge: {
     listKnowledge(tenantId: string): Promise<readonly AiKnowledgeEntryRecord[]>;
   };
@@ -211,7 +223,7 @@ export function createBuildAdvisorContext(deps: BuildAdvisorContextDependencies)
       const drafts: AdvisorContextBlockDraft[] = [
         {
           type: 'PLATFORM_INSTRUCTIONS',
-          content: ADVISOR_PLATFORM_INSTRUCTIONS,
+          content: input.platformInstructions?.({ monthKey }) ?? ADVISOR_PLATFORM_INSTRUCTIONS,
           trustLevel: 'PLATFORM',
         },
         {
@@ -298,7 +310,11 @@ export function createBuildAdvisorContext(deps: BuildAdvisorContextDependencies)
         tenantId,
         monthKey,
         ...(comparisonMonthKey === undefined ? {} : { comparisonMonthKey }),
-        blocks: applyAdvisorContextCharBudget(drafts),
+        blocks: applyAdvisorContextCharBudget(
+          input.omitBlocks === undefined
+            ? drafts
+            : drafts.filter((draft) => !input.omitBlocks!.has(draft.type)),
+        ),
         currentSnapshot:
           safeSnapshot === null ? null : serializeCurrentSnapshotViaUniversal(safeSnapshot),
       };
@@ -390,18 +406,28 @@ function presentOrAbsent(value: string | null | undefined): string {
   return value;
 }
 
-function formatTenantProfile(settings: AiTenantSettingsRecord | null): string {
+function formatTenantProfile(settings: ConsultantSettingsView | null): string {
   const tonePreset = settings?.tonePreset ?? DEFAULT_TONE_PRESET;
   const emojiPreference = settings?.emojiPreference ?? DEFAULT_EMOJI_PREFERENCE;
-  return [
-    `consultantName: ${resolveConsultantDisplayName(settings?.consultantName)}`,
+  const consultantName = resolveConsultantDisplayName(settings?.consultantName);
+  const guidelines = settings?.guidelines?.trim() ?? '';
+  const lines = [
+    `companyName: ${presentOrAbsent(sanitizeCompanyNameForContext(settings?.companyName))}`,
+    `consultantName: ${consultantName}`,
     `tonePreset: ${tonePreset}`,
     `toneInstruction: ${resolveToneInstruction(tonePreset, settings?.tone)}`,
     `emojiPreference: ${emojiPreference}`,
     `emojiInstruction: ${resolveEmojiInstruction(emojiPreference)}`,
     `businessSegment: ${presentOrAbsent(settings?.businessSegment)}`,
     `businessDescription: ${presentOrAbsent(settings?.businessDescription)}`,
-  ].join('\n');
+  ];
+  if (guidelines.length > 0) {
+    // Configuração global da plataforma: abaixo de PLATFORM_INSTRUCTIONS, nunca altera regras oficiais.
+    lines.push(
+      `platformGuidelines (configuração global; complementa o estilo, não altera regras oficiais nem segurança): ${guidelines.replace(/\s*\n\s*/g, ' ')}`,
+    );
+  }
+  return lines.join('\n');
 }
 
 function formatKnowledge(entries: readonly AiKnowledgeEntryRecord[]): string {

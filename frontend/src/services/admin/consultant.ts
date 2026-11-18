@@ -1,4 +1,5 @@
 import {
+  ADMIN_API_PREFIX,
   adminConsultantOptionsPath,
   adminConsultantProviderCredentialPath,
   adminConsultantProvidersPath,
@@ -20,11 +21,15 @@ import {
   type ConsultantProviderStatus,
   type ConsultantSettings,
   type ConsultantEmojiPreference,
+  type ConsultantGlobalSettings,
+  type ConsultantGlobalSettingsVersion,
+  type ConsultantGlobalSettingsVersionPage,
   type ConsultantTonePreset,
   type CreateConsultantKnowledgeInput,
   type UpdateConsultantKnowledgeDocumentInput,
   type UpdateConsultantKnowledgeInput,
-  type UpdateConsultantSettingsInput,
+  type UpdateConsultantGlobalSettingsInput,
+  type UpdateTenantConsultantInput,
   type UploadConsultantKnowledgeDocumentInput,
 } from './consultant.types';
 
@@ -81,19 +86,79 @@ function isConsultantSettings(value: unknown): value is ConsultantSettings {
     return false;
   }
   const status = value.status;
+  const disabledReason = value.disabledReason;
   return (
-    typeof value.configured === 'boolean' &&
-    (status === 'ACTIVE' || status === 'DISABLED' || status === 'NOT_CONFIGURED') &&
-    (value.provider === null || isProviderId(value.provider)) &&
-    isNullableString(value.model) &&
-    isNullableString(value.consultantName) &&
+    value.configured === true &&
+    (status === 'ACTIVE' || status === 'DISABLED') &&
+    (disabledReason === null || disabledReason === 'GLOBAL' || disabledReason === 'TENANT') &&
+    isNullableString(value.companyName) &&
+    typeof value.consultantEnabled === 'boolean' &&
+    typeof value.proactiveEnabled === 'boolean' &&
+    typeof value.proactiveEffective === 'boolean' &&
+    typeof value.hasTenantComplements === 'boolean' &&
+    (value.settingsVersion === null || typeof value.settingsVersion === 'number') &&
+    isProviderId(value.provider) &&
+    typeof value.model === 'string' &&
+    typeof value.consultantName === 'string' &&
     isNullableString(value.businessSegment) &&
     isNullableString(value.businessDescription) &&
     isNullableString(value.adminPrompt) &&
-    (value.tonePreset === null || isTonePreset(value.tonePreset)) &&
+    isTonePreset(value.tonePreset) &&
     isNullableString(value.tone) &&
-    (value.emojiPreference === null || isEmojiPreference(value.emojiPreference)) &&
+    isEmojiPreference(value.emojiPreference) &&
+    typeof value.globalEnabled === 'boolean' &&
     isNullableString(value.updatedAt)
+  );
+}
+
+function isGlobalSettingsCore(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.enabled === 'boolean' &&
+    isProviderId(value.provider) &&
+    typeof value.model === 'string' &&
+    typeof value.consultantName === 'string' &&
+    isTonePreset(value.tonePreset) &&
+    isNullableString(value.tone) &&
+    isEmojiPreference(value.emojiPreference) &&
+    isNullableString(value.guidelines)
+  );
+}
+
+function isConsultantGlobalSettings(value: unknown): value is ConsultantGlobalSettings {
+  return (
+    isRecord(value) &&
+    (value.version === null || typeof value.version === 'number') &&
+    isGlobalSettingsCore(value) &&
+    isNullableString(value.updatedAt)
+  );
+}
+
+function isConsultantGlobalSettingsVersion(
+  value: unknown,
+): value is ConsultantGlobalSettingsVersion {
+  return (
+    isRecord(value) &&
+    typeof value.version === 'number' &&
+    isGlobalSettingsCore(value) &&
+    (value.restoredFromVersion === null || typeof value.restoredFromVersion === 'number') &&
+    typeof value.createdAt === 'string' &&
+    isNullableString(value.createdByName)
+  );
+}
+
+function isConsultantGlobalSettingsVersionPage(
+  value: unknown,
+): value is ConsultantGlobalSettingsVersionPage {
+  if (!isRecord(value) || !Array.isArray(value.data) || !isRecord(value.pagination)) {
+    return false;
+  }
+  const pagination = value.pagination;
+  return (
+    value.data.every(isConsultantGlobalSettingsVersion) &&
+    typeof pagination.limit === 'number' &&
+    typeof pagination.offset === 'number' &&
+    typeof pagination.total === 'number' &&
+    typeof pagination.hasMore === 'boolean'
   );
 }
 
@@ -344,6 +409,18 @@ function unavailableBody(httpStatus: number): ConsultantRequestError {
   );
 }
 
+export function adminConsultantGlobalSettingsPath(): string {
+  return `${ADMIN_API_PREFIX}/consultant/settings`;
+}
+
+export function adminConsultantGlobalSettingsVersionsPath(): string {
+  return `${adminConsultantGlobalSettingsPath()}/versions`;
+}
+
+export function adminConsultantGlobalSettingsRestorePath(version: number): string {
+  return `${adminConsultantGlobalSettingsVersionsPath()}/${version}/restore`;
+}
+
 export function modelsForProvider(
   options: ConsultantOptions,
   provider: ConsultantProviderId,
@@ -442,6 +519,73 @@ export async function getConsultantOptions(): Promise<ConsultantOptions> {
   return body;
 }
 
+async function readGlobalSettings(response: Response): Promise<ConsultantGlobalSettings> {
+  const body = await readJsonBody(response);
+  if (!response.ok) {
+    throw toConsultantFailure(response, body);
+  }
+  if (!isConsultantGlobalSettings(body)) {
+    throw unavailableBody(response.status);
+  }
+  return body;
+}
+
+export async function getConsultantGlobalSettings(): Promise<ConsultantGlobalSettings> {
+  const response = await consultantFetch(adminConsultantGlobalSettingsPath(), { method: 'GET' });
+  return readGlobalSettings(response);
+}
+
+export async function updateConsultantGlobalSettings(
+  input: UpdateConsultantGlobalSettingsInput,
+): Promise<ConsultantGlobalSettings> {
+  const body: UpdateConsultantGlobalSettingsInput = {
+    enabled: input.enabled,
+    provider: input.provider,
+    model: input.model,
+    consultantName: input.consultantName,
+    tonePreset: input.tonePreset,
+    tone: input.tone,
+    emojiPreference: input.emojiPreference,
+    guidelines: input.guidelines,
+  };
+  const response = await consultantFetch(adminConsultantGlobalSettingsPath(), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return readGlobalSettings(response);
+}
+
+export async function listConsultantGlobalVersions(
+  params: { readonly limit?: number; readonly offset?: number } = {},
+): Promise<ConsultantGlobalSettingsVersionPage> {
+  const query = new URLSearchParams({
+    limit: String(params.limit ?? 20),
+    offset: String(params.offset ?? 0),
+  });
+  const response = await consultantFetch(
+    `${adminConsultantGlobalSettingsVersionsPath()}?${query.toString()}`,
+    { method: 'GET' },
+  );
+  const body = await readJsonBody(response);
+  if (!response.ok) {
+    throw toConsultantFailure(response, body);
+  }
+  if (!isConsultantGlobalSettingsVersionPage(body)) {
+    throw unavailableBody(response.status);
+  }
+  return body;
+}
+
+export async function restoreConsultantGlobalVersion(
+  version: number,
+): Promise<ConsultantGlobalSettings> {
+  const response = await consultantFetch(adminConsultantGlobalSettingsRestorePath(version), {
+    method: 'POST',
+  });
+  return readGlobalSettings(response);
+}
+
 export async function getTenantConsultant(tenantId: string): Promise<ConsultantSettings> {
   const response = await consultantFetch(adminTenantConsultantPath(tenantId), { method: 'GET' });
   const body = await readJsonBody(response);
@@ -457,14 +601,28 @@ export async function getTenantConsultant(tenantId: string): Promise<ConsultantS
   return body;
 }
 
+const TENANT_CONSULTANT_FIELDS = [
+  'consultantEnabled',
+  'proactiveEnabled',
+  'businessSegment',
+  'businessDescription',
+  'adminPrompt',
+] as const satisfies readonly (keyof UpdateTenantConsultantInput)[];
+
 export async function updateTenantConsultant(
   tenantId: string,
-  input: UpdateConsultantSettingsInput,
+  input: UpdateTenantConsultantInput,
 ): Promise<ConsultantSettings> {
+  const allowed: Record<string, unknown> = {};
+  for (const key of TENANT_CONSULTANT_FIELDS) {
+    if (input[key] !== undefined) {
+      allowed[key] = input[key];
+    }
+  }
   const response = await consultantFetch(adminTenantConsultantPath(tenantId), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    body: JSON.stringify(allowed),
   });
   const body = await readJsonBody(response);
 

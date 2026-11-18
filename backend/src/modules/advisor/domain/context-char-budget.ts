@@ -55,6 +55,8 @@ export function applyAdvisorContextCharBudget(
     return toBlocks(next);
   }
 
+  const totalBefore = total;
+  const truncated: Array<{ type: AdvisorContextBlockType; before: number; after: number }> = [];
   const truncationOrder = [...ADVISOR_CONTEXT_PRESERVATION_ORDER].reverse();
   for (const type of truncationOrder) {
     if (total <= ADVISOR_CONTEXT_CHAR_BUDGET) {
@@ -70,10 +72,28 @@ export function applyAdvisorContextCharBudget(
     const current = next[index]!;
     const overflow = total - ADVISOR_CONTEXT_CHAR_BUDGET;
     const maxLength = Math.max(0, current.content.length - overflow);
-    const truncated = truncateDraft(current, maxLength);
-    total = total - current.content.length + truncated.content.length;
-    next[index] = truncated;
+    const truncatedDraft = truncateDraft(current, maxLength);
+    total = total - current.content.length + truncatedDraft.content.length;
+    if (truncatedDraft.content.length < current.content.length) {
+      truncated.push({
+        type,
+        before: current.content.length,
+        after: truncatedDraft.content.length,
+      });
+    }
+    next[index] = truncatedDraft;
   }
+
+  // Corte nunca é silencioso: só tipos e tamanhos (sem conteúdo, sem tenant).
+  console.info(
+    JSON.stringify({
+      event: 'advisor_context_budget_truncated',
+      budget: ADVISOR_CONTEXT_CHAR_BUDGET,
+      totalBefore,
+      totalAfter: total,
+      truncated,
+    }),
+  );
 
   return toBlocks(next);
 }

@@ -12,14 +12,19 @@ import {
   defaultModelForProvider,
   deleteTenantConsultantKnowledge,
   getConsultantOptions,
+  getConsultantGlobalSettings,
   getTenantConsultant,
   isValidProviderModel,
+  listConsultantGlobalVersions,
   listTenantConsultantKnowledge,
+  restoreConsultantGlobalVersion,
+  updateConsultantGlobalSettings,
   updateTenantConsultant,
   updateTenantConsultantKnowledge,
 } from '../src/services/admin/consultant';
 import { ConsultantRequestError } from '../src/services/admin/consultant.types';
 import type {
+  ConsultantGlobalSettings,
   ConsultantKnowledgeEntry,
   ConsultantOptions,
   ConsultantSettings,
@@ -57,16 +62,37 @@ const options: ConsultantOptions = {
 const settings: ConsultantSettings = {
   configured: true,
   status: 'ACTIVE',
+  disabledReason: null,
+  companyName: 'Alpha Co',
+  consultantEnabled: true,
+  proactiveEnabled: false,
+  proactiveEffective: false,
+  hasTenantComplements: true,
+  settingsVersion: 3,
   provider: 'OPENAI',
   model: 'gpt-4o-mini',
-  consultantName: 'Clara',
+  consultantName: 'Alfred',
   businessSegment: 'Varejo',
   businessDescription: 'Loja de bairro',
   adminPrompt: 'Seja objetivo',
   tonePreset: 'PROFISSIONAL_OBJETIVO',
-  tone: 'formal',
+  tone: null,
   emojiPreference: 'MODERATE',
-  updatedAt: '2026-09-24T12:00:00.000Z',
+  globalEnabled: true,
+  updatedAt: null,
+};
+
+const globalSettings: ConsultantGlobalSettings = {
+  version: 2,
+  enabled: true,
+  provider: 'OPENAI',
+  model: 'gpt-4o-mini',
+  consultantName: 'Alfred',
+  tonePreset: 'CONSULTIVO',
+  tone: null,
+  emojiPreference: 'NONE',
+  guidelines: null,
+  updatedAt: '2026-11-10T12:00:00.000Z',
 };
 
 const knowledge: ConsultantKnowledgeEntry = {
@@ -112,16 +138,10 @@ describe('admin consultant service', () => {
 
     await getTenantConsultant(tenantId);
     await updateTenantConsultant(tenantId, {
-      status: 'DISABLED',
-      provider: 'ANTHROPIC',
-      model: 'claude-sonnet-5',
-      consultantName: 'Clara',
+      consultantEnabled: false,
       businessSegment: null,
-      businessDescription: null,
-      adminPrompt: null,
-      tonePreset: 'PERSONALIZADO',
-      tone: 'direto',
-      emojiPreference: 'NONE',
+      // Campos geridos globalmente nunca podem vazar no body, mesmo se enviados por engano.
+      ...({ provider: 'ANTHROPIC', model: 'x', consultantName: 'Clara' } as object),
     });
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(adminTenantConsultantPath(tenantId));
@@ -129,16 +149,8 @@ describe('admin consultant service', () => {
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
     expect(fetchMock.mock.calls[1]?.[1]?.credentials).toBe('include');
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
-      status: 'DISABLED',
-      provider: 'ANTHROPIC',
-      model: 'claude-sonnet-5',
-      consultantName: 'Clara',
+      consultantEnabled: false,
       businessSegment: null,
-      businessDescription: null,
-      adminPrompt: null,
-      tonePreset: 'PERSONALIZADO',
-      tone: 'direto',
-      emojiPreference: 'NONE',
     });
   });
 
@@ -224,18 +236,7 @@ describe('admin consultant service', () => {
     );
 
     await expect(
-      updateTenantConsultant(tenantId, {
-        status: 'ACTIVE',
-        provider: 'OPENAI',
-        model: 'invalido',
-        consultantName: null,
-        businessSegment: null,
-        businessDescription: null,
-        adminPrompt: null,
-        tonePreset: 'PROFISSIONAL_OBJETIVO',
-        tone: null,
-        emojiPreference: 'MODERATE',
-      }),
+      updateTenantConsultant(tenantId, { businessSegment: 'x'.repeat(200) }),
     ).rejects.toMatchObject({ kind: 'validation' });
   });
 
@@ -244,5 +245,63 @@ describe('admin consultant service', () => {
     expect(defaultModelForProvider(options, 'ANTHROPIC')).toBe('claude-sonnet-5');
     expect(isValidProviderModel(options, 'OPENAI', 'claude-sonnet-5')).toBe(false);
     expect(isValidProviderModel(options, 'ANTHROPIC', 'claude-sonnet-5')).toBe(true);
+  });
+
+  it('configuração global: GET, PUT com body completo, versões e restauração', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(globalSettings))
+      .mockResolvedValueOnce(jsonResponse({ ...globalSettings, version: 3 }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: [
+            {
+              ...globalSettings,
+              version: 3,
+              restoredFromVersion: null,
+              createdAt: '2026-11-10T12:00:00.000Z',
+              createdByName: 'Ana',
+            },
+          ],
+          pagination: { limit: 20, offset: 0, total: 1, hasMore: false },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ ...globalSettings, version: 4 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getConsultantGlobalSettings();
+    await updateConsultantGlobalSettings({
+      enabled: true,
+      provider: 'OPENAI',
+      model: 'gpt-4o-mini',
+      consultantName: 'Alfred',
+      tonePreset: 'CONSULTIVO',
+      tone: null,
+      emojiPreference: 'NONE',
+      guidelines: null,
+    });
+    const page = await listConsultantGlobalVersions({ limit: 20, offset: 0 });
+    const restored = await restoreConsultantGlobalVersion(2);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/consultant/settings');
+    expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('include');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      enabled: true,
+      provider: 'OPENAI',
+      model: 'gpt-4o-mini',
+      consultantName: 'Alfred',
+      tonePreset: 'CONSULTIVO',
+      tone: null,
+      emojiPreference: 'NONE',
+      guidelines: null,
+    });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      '/admin/consultant/settings/versions?limit=20&offset=0',
+    );
+    expect(page.data[0]?.createdByName).toBe('Ana');
+    expect(fetchMock.mock.calls[3]?.[0]).toBe('/admin/consultant/settings/versions/2/restore');
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('POST');
+    expect(restored.version).toBe(4);
   });
 });

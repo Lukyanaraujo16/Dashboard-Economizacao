@@ -144,6 +144,7 @@ export function createAdvisorRunRepository(prisma: PrismaClient): AdvisorRunRepo
           durationMs: input.durationMs ?? null,
           errorCode: input.errorCode ?? null,
           finishedAt: input.finishedAt ?? null,
+          settingsVersion: input.settingsVersion ?? null,
         },
       });
       return toRecord(row);

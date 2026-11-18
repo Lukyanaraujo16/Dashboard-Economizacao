@@ -32,7 +32,9 @@ export function truncateDelimitedUntrustedContent(
 
   const emptyWrapped = delimitUntrustedContent(type, '');
   if (maxContentLength <= emptyWrapped.length) {
-    return emptyWrapped;
+    // Bloco com conteúdo esvaziado pelo orçamento: o modelo precisa saber que houve corte
+    // (vazio seria lido como "não existe"). O orçamento compensa nos próximos blocos.
+    return raw.trim().length === 0 ? emptyWrapped : delimitUntrustedContent(type, '[TRUNCATED]');
   }
 
   const suffix = '\n[TRUNCATED]';

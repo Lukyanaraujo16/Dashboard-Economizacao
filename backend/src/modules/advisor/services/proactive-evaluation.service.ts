@@ -11,6 +11,7 @@ export type ProactiveEvaluationRun = {
 
 /**
  * Avalia o tenant e enfileira redação só para insights ainda aguardando.
+ * Só roda com proactiveEnabled explícito no tenant (herança global nunca liga proatividade).
  * Não chama o provider e não altera o resultado de um sync já concluído.
  */
 export async function runProactiveTenantEvaluation(
@@ -18,12 +19,22 @@ export async function runProactiveTenantEvaluation(
     readonly engine: ProactiveTriggerEngine;
     readonly insights: Pick<ProactiveInsightRepository, 'listAwaitingNarration'>;
     readonly enqueueNarration: (insightId: string) => Promise<void>;
+    /** Proatividade explícita do tenant (config efetiva). Desligada = não avalia nem enfileira. */
+    readonly isProactiveEnabled: (tenantId: string) => Promise<boolean>;
     readonly now?: Date;
   },
   tenantId: string,
 ): Promise<ProactiveEvaluationRun> {
   const started = Date.now();
   try {
+    if (!(await deps.isProactiveEnabled(tenantId))) {
+      logProactive('proactive_evaluation_skipped', {
+        tenantId,
+        reason: 'proactive_disabled',
+        durationMs: Date.now() - started,
+      });
+      return { evaluated: 0, created: 0, reused: 0, narrationQueued: 0 };
+    }
     const evaluation = await deps.engine.evaluate({
       tenantId,
       now: deps.now ?? new Date(),

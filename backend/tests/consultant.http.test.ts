@@ -18,7 +18,7 @@ import {
   buildConsultantUserRateLimitKey,
   CONSULTANT_PLATFORM_LIMIT_MESSAGE,
 } from '../src/modules/advisor/domain/consultant-rate-limit.js';
-import { createAdvisorSettingsRepository } from '../src/modules/advisor/repositories/advisor-settings.repository.js';
+import { createTestConsultantSettings } from './helpers/consultant-settings.js';
 import {
   createConsultantService,
   resolveConsultantAvailability,
@@ -36,7 +36,7 @@ const prisma = getPrismaClient();
 const tenants = createTenantRepository(prisma);
 const users = createUserRepository(prisma);
 const credentials = createUserCredentialRepository(prisma);
-const settings = createAdvisorSettingsRepository(prisma);
+const consultantSettings = createTestConsultantSettings(prisma);
 const passwordHasher = createArgon2idPasswordHasher();
 
 beforeAll(() => {
@@ -126,7 +126,8 @@ async function loginAs(app: Awaited<ReturnType<typeof buildApp>>, email: string)
 async function seedTenant(options: {
   slug: string;
   email: string;
-  settings?: { provider: 'OPENAI' | 'ANTHROPIC'; status: 'ACTIVE' | 'DISABLED' };
+  /** Interruptor da empresa. Ausente = herda o global (sem linha em ai_tenant_settings). */
+  settings?: { status: 'ACTIVE' | 'DISABLED' };
 }) {
   const tenant = await tenants.create({
     name: options.slug,
@@ -138,9 +139,8 @@ async function seedTenant(options: {
     tenantId: tenant.id,
   });
   if (options.settings) {
-    await settings.upsertSettings(tenant.id, {
-      provider: options.settings.provider,
-      status: options.settings.status,
+    await consultantSettings.setTenant(tenant.id, {
+      consultantEnabled: options.settings.status === 'ACTIVE',
     });
   }
   return { tenant, user };
@@ -248,8 +248,8 @@ describe('API do usuário /consultant (F13.4)', () => {
     expect(response.json().error.code).toBe('FORBIDDEN');
   });
 
-  it('retorna NOT_CONFIGURED sem settings e rejeita criação', async () => {
-    const { user } = await seedTenant({ slug: 'sem-config', email: 'sem-config@api.test' });
+  it('empresa nova sem ai_tenant_settings herda o global: ACTIVE como Alfred e conversa', async () => {
+    const { tenant, user } = await seedTenant({ slug: 'sem-config', email: 'sem-config@api.test' });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
 
@@ -259,7 +259,7 @@ describe('API do usuário /consultant (F13.4)', () => {
       headers: { cookie },
     });
     expect(status.statusCode).toBe(200);
-    expect(status.json()).toEqual({ status: 'NOT_CONFIGURED', consultantName: 'Consultor' });
+    expect(status.json()).toEqual({ status: 'ACTIVE', consultantName: 'Alfred' });
     expect(status.json()).not.toHaveProperty('provider');
     expect(status.json()).not.toHaveProperty('model');
 
@@ -269,15 +269,45 @@ describe('API do usuário /consultant (F13.4)', () => {
       headers: { cookie },
       payload: {},
     });
+    expect(created.statusCode).toBe(201);
+    const sent = await app.inject({
+      method: 'POST',
+      url: `/consultant/conversations/${created.json().id}/messages`,
+      headers: { cookie },
+      payload: { content: 'Olá' },
+    });
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json().consultantMessage.content).toBe(FAKE_OPENAI_CONSULTANT_TEXT);
+    expect(await prisma.aiTenantSettings.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await prisma.proactiveTriggerConfiguration.count({ where: { tenantId: tenant.id } })).toBe(0);
+  });
+
+  it('desligamento global bloqueia o chat de todas as empresas', async () => {
+    const { user } = await seedTenant({
+      slug: 'global-off',
+      email: 'global-off@api.test',
+      settings: { status: 'ACTIVE' },
+    });
+    const admin = await createUser({ email: 'admin-global-off@api.test', role: 'ADMIN' });
+    await consultantSettings.setGlobal(admin.id, { enabled: false });
+    const app = await buildTestApp();
+    const cookie = await loginAs(app, user.email);
+    const status = await app.inject({ method: 'GET', url: '/consultant/status', headers: { cookie } });
+    expect(status.json()).toEqual({ status: 'DISABLED', consultantName: 'Alfred' });
+    const created = await app.inject({
+      method: 'POST',
+      url: '/consultant/conversations',
+      headers: { cookie },
+      payload: {},
+    });
     expect(created.statusCode).toBe(409);
-    expect(created.json().error.code).toBe('CONFLICT');
   });
 
   it('retorna DISABLED e rejeita escrita com 409', async () => {
     const { tenant, user } = await seedTenant({
       slug: 'disabled',
       email: 'disabled@api.test',
-      settings: { provider: 'OPENAI', status: 'DISABLED' },
+      settings: { status: 'DISABLED' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -287,7 +317,7 @@ describe('API do usuário /consultant (F13.4)', () => {
       url: '/consultant/status',
       headers: { cookie },
     });
-    expect(status.json()).toEqual({ status: 'DISABLED', consultantName: 'Consultor' });
+    expect(status.json()).toEqual({ status: 'DISABLED', consultantName: 'Alfred' });
 
     const created = await app.inject({
       method: 'POST',
@@ -297,7 +327,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     });
     expect(created.statusCode).toBe(409);
 
-    await settings.upsertSettings(tenant.id, { provider: 'OPENAI', status: 'ACTIVE' });
+    await consultantSettings.setTenant(tenant.id, { consultantEnabled: true });
     const opened = await app.inject({
       method: 'POST',
       url: '/consultant/conversations',
@@ -305,7 +335,7 @@ describe('API do usuário /consultant (F13.4)', () => {
       payload: { title: 'Depois ativo' },
     });
     expect(opened.statusCode).toBe(201);
-    await settings.upsertSettings(tenant.id, { provider: 'OPENAI', status: 'DISABLED' });
+    await consultantSettings.setTenant(tenant.id, { consultantEnabled: false });
     const message = await app.inject({
       method: 'POST',
       url: `/consultant/conversations/${opened.json().id}/messages`,
@@ -320,7 +350,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { user } = await seedTenant({
       slug: 'tenant-a',
       email: 'user-a@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -331,14 +361,14 @@ describe('API do usuário /consultant (F13.4)', () => {
     });
     expect(status.statusCode).toBe(200);
     expect(Object.keys(status.json()).sort()).toEqual(['consultantName', 'status']);
-    expect(status.json()).toEqual({ status: 'ACTIVE', consultantName: 'Consultor' });
+    expect(status.json()).toEqual({ status: 'ACTIVE', consultantName: 'Alfred' });
   });
 
   it('cria e lista apenas conversas do user+tenant, com paginação', async () => {
     const a = await seedTenant({
       slug: 'lista-a',
       email: 'lista-a@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const otherUser = await createUser({
       email: 'lista-a-other@api.test',
@@ -404,12 +434,12 @@ describe('API do usuário /consultant (F13.4)', () => {
     const a = await seedTenant({
       slug: 'iso-a',
       email: 'iso-a@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const b = await seedTenant({
       slug: 'iso-b',
       email: 'iso-b@api.test',
-      settings: { provider: 'ANTHROPIC', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const otherInA = await createUser({
       email: 'iso-a-other@api.test',
@@ -463,7 +493,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { user } = await seedTenant({
       slug: 'validacao',
       email: 'validacao@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -521,18 +551,18 @@ describe('API do usuário /consultant (F13.4)', () => {
     expect(extras.statusCode).toBe(400);
   });
 
-  it('responde com o Fake do provider de cada tenant (A≠B) e detalhe com messages[]', async () => {
+  it('provider é global: A e B usam o mesmo e a troca global vale para ambos; detalhe com messages[]', async () => {
     expect(FAKE_OPENAI_CONSULTANT_TEXT).not.toBe(FAKE_ANTHROPIC_CONSULTANT_TEXT);
 
     const a = await seedTenant({
       slug: 'provider-a',
       email: 'provider-a@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const b = await seedTenant({
       slug: 'provider-b',
       email: 'provider-b@api.test',
-      settings: { provider: 'ANTHROPIC', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookieA = await loginAs(app, a.user.email);
@@ -581,8 +611,22 @@ describe('API do usuário /consultant (F13.4)', () => {
       payload: { content: 'Qual o caixa?' },
     });
     expect(sentB.statusCode).toBe(200);
-    expect(sentB.json().consultantMessage.content).toBe(FAKE_ANTHROPIC_CONSULTANT_TEXT);
-    expect(sentB.json().consultantMessage.content).not.toBe(sentA.json().consultantMessage.content);
+    expect(sentB.json().consultantMessage.content).toBe(FAKE_OPENAI_CONSULTANT_TEXT);
+
+    const admin = await createUser({ email: 'admin-provider-switch@api.test', role: 'ADMIN' });
+    await consultantSettings.setGlobal(admin.id, { provider: 'ANTHROPIC', model: 'claude-sonnet-5' });
+    const sentB2 = await app.inject({
+      method: 'POST',
+      url: `/consultant/conversations/${convB.json().id}/messages`,
+      headers: { cookie: cookieB },
+      payload: { content: 'E agora?' },
+    });
+    expect(sentB2.json().consultantMessage.content).toBe(FAKE_ANTHROPIC_CONSULTANT_TEXT);
+    const runB2 = await prisma.aiRun.findFirst({
+      where: { conversationId: convB.json().id },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(runB2).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-sonnet-5', settingsVersion: 1 });
 
     const detail = await app.inject({
       method: 'GET',
@@ -601,7 +645,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { user } = await seedTenant({
       slug: 'falha',
       email: 'falha@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const consultant = createConsultantService(
       createAdvisorRuntime({
@@ -633,7 +677,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { user } = await seedTenant({
       slug: 'dash-indep',
       email: 'dash-indep@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -652,7 +696,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { tenant, user } = await seedTenant({
       slug: 'limit',
       email: 'limit@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -690,7 +734,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { tenant, user } = await seedTenant({
       slug: 'query-guard',
       email: 'query-guard@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const app = await buildTestApp();
     const cookie = await loginAs(app, user.email);
@@ -707,7 +751,7 @@ describe('API do usuário /consultant (F13.4)', () => {
     const { tenant, user } = await seedTenant({
       slug: 'del-owner',
       email: 'del-owner@api.test',
-      settings: { provider: 'OPENAI', status: 'ACTIVE' },
+      settings: { status: 'ACTIVE' },
     });
     const other = await createUser({
       email: 'del-other@api.test',
@@ -793,8 +837,8 @@ describe('Consultor em Support Mode', () => {
       name: 'lia-support-other',
       displayName: 'Outra Empresa',
     });
-    await settings.upsertSettings(tenant.id, { provider: 'OPENAI', status: 'ACTIVE' });
-    await settings.upsertSettings(otherTenant.id, { provider: 'OPENAI', status: 'ACTIVE' });
+    await consultantSettings.setTenant(tenant.id, { consultantEnabled: true });
+    await consultantSettings.setTenant(otherTenant.id, { consultantEnabled: true });
     const member = await createUser({
       email: 'lia-member@api.test',
       role: 'USER',

@@ -84,6 +84,7 @@ describe('agendamento da avaliação proativa', () => {
           engine: quiet,
           insights: { async listAwaitingNarration() { return []; } },
           enqueueNarration: enqueue,
+          isProactiveEnabled: async () => true,
         },
         'tenant-a',
       ),
@@ -101,6 +102,7 @@ describe('agendamento da avaliação proativa', () => {
           engine: failing,
           insights: { async listAwaitingNarration() { return []; } },
           enqueueNarration: enqueue,
+          isProactiveEnabled: async () => true,
         },
         'tenant-a',
       ),
@@ -124,10 +126,35 @@ describe('agendamento da avaliação proativa', () => {
           },
         },
         enqueueNarration: enqueue,
+        isProactiveEnabled: async () => true,
       },
       'tenant-certo',
     );
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(enqueue).toHaveBeenCalledWith('insight-1');
+  });
+
+  it('proatividade desligada no tenant: não avalia gatilhos nem enfileira redação', async () => {
+    const enqueue = vi.fn(async () => undefined);
+    const evaluate = vi.fn(async () => ({ evaluated: 1, created: 1, reused: 0, occurrences: [] }));
+    const listAwaitingNarration = vi.fn(async () => [{ id: 'insight-1' } as never]);
+    const checked: string[] = [];
+    const result = await runProactiveTenantEvaluation(
+      {
+        engine: { evaluate },
+        insights: { listAwaitingNarration },
+        enqueueNarration: enqueue,
+        isProactiveEnabled: async (tenantId) => {
+          checked.push(tenantId);
+          return false;
+        },
+      },
+      'tenant-herdado',
+    );
+    expect(checked).toEqual(['tenant-herdado']);
+    expect(result).toEqual({ evaluated: 0, created: 0, reused: 0, narrationQueued: 0 });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(listAwaitingNarration).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });

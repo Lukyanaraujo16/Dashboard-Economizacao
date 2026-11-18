@@ -74,10 +74,15 @@ function senderClass(senderType: ConsultantMessage['senderType']): string {
   return styles.messageConsultant ?? '';
 }
 
+function isGenericConsultantName(consultantName: string): boolean {
+  return consultantName.trim() === 'Consultor' || consultantName.trim().length === 0;
+}
+
+/** Nome próprio vem da configuração global (ex.: Alfred): sem artigo de gênero fixo. */
 function emptyGreeting(consultantName: string): string {
-  return consultantName.trim() === 'Consultor' || consultantName.trim().length === 0
+  return isGenericConsultantName(consultantName)
     ? 'Olá, sou o Consultor'
-    : `Olá, sou a ${consultantName}`;
+    : `Olá! Eu sou ${consultantName.trim()}`;
 }
 
 export function ConsultantPanel({
@@ -512,7 +517,9 @@ export function ConsultantPanel({
 
         <form className={styles.composer} onSubmit={handleSubmit}>
           <label className={styles.srOnly} htmlFor={`${titleId}-composer`}>
-            Mensagem para o {consultantName}
+            {isGenericConsultantName(consultantName)
+              ? 'Mensagem para o Consultor'
+              : `Mensagem para ${consultantName.trim()}`}
           </label>
           <textarea
             id={`${titleId}-composer`}

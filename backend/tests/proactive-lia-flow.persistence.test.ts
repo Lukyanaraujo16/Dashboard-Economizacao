@@ -5,12 +5,13 @@ import type { GenerationInput } from '../src/infrastructure/ai/types.js';
 import { IaProviderError } from '../src/infrastructure/ai/types.js';
 import { disconnectPrisma, getPrismaClient } from '../src/infrastructure/database/prisma.js';
 import type { MonthlyCashFlow } from '../src/modules/analytics/domain/types.js';
-import { AI_PROVIDER_MODEL_CATALOG } from '../src/modules/advisor/domain/ai-provider-models.js';
 import { PROACTIVE_NARRATION_INSTRUCTIONS } from '../src/modules/advisor/domain/proactive-narration-prompt.js';
 import { createUserRepository } from '../src/modules/auth/repositories/user.repository.js';
 import { createAdvisorConversationRepository } from '../src/modules/advisor/repositories/advisor-conversation.repository.js';
 import { createAdvisorRunRepository } from '../src/modules/advisor/repositories/advisor-run.repository.js';
-import { createAdvisorSettingsRepository } from '../src/modules/advisor/repositories/advisor-settings.repository.js';
+import { CODE_DEFAULT_GLOBAL_CONSULTANT_SETTINGS } from '../src/modules/advisor/domain/effective-consultant-config.js';
+import { createConsultantConfigRepository } from '../src/modules/advisor/repositories/consultant-config.repository.js';
+import { createEffectiveConsultantConfigResolver } from '../src/modules/advisor/services/effective-consultant-config.service.js';
 import { createProactiveInsightRepository } from '../src/modules/advisor/repositories/proactive-insight.repository.js';
 import { createProactiveTriggerRepository } from '../src/modules/advisor/repositories/proactive-trigger.repository.js';
 import { createAdminConsultantService } from '../src/modules/advisor/services/admin-consultant.service.js';
@@ -30,7 +31,19 @@ const triggers = createProactiveTriggerRepository(prisma);
 const triggerService = createProactiveTriggerService(triggers);
 const bootstrap = createProactiveTriggerBootstrap({ prisma, triggers });
 const insights = createProactiveInsightRepository(prisma);
-const settings = createAdvisorSettingsRepository(prisma);
+const consultantConfig = createConsultantConfigRepository(prisma);
+const settings = createEffectiveConsultantConfigResolver({ repository: consultantConfig });
+const isProactiveEnabled = async (tenantId: string) =>
+  (await settings.resolve(tenantId))?.proactiveEnabled === true;
+
+/** Equivalente pós-migração de quem já tinha o Consultor ACTIVE: proatividade explícita. */
+async function enableProactive(tenantId: string) {
+  await consultantConfig.upsertTenantComplements(
+    tenantId,
+    { consultantEnabled: true, proactiveEnabled: true },
+    CODE_DEFAULT_GLOBAL_CONSULTANT_SETTINGS,
+  );
+}
 const runs = createAdvisorRunRepository(prisma);
 const conversations = createAdvisorConversationRepository(prisma);
 const delivery = createProactiveInsightDelivery({
@@ -129,38 +142,32 @@ const AT_92 = {
 };
 
 describe('bootstrap dos gatilhos padrão', () => {
-  it('provisiona 9 ativos no save do Consultor ativo e não duplica nem reativa', async () => {
+  it('ativar Consultor ou proatividade não cria gatilhos; pacote só por bootstrap explícito, sem duplicar', async () => {
     const tenant = await seedTenant('bootstrap-novo');
     const admin = createAdminConsultantService({
       tenants,
-      settings,
+      config: consultantConfig,
+      resolver: settings,
       knowledge: {} as never,
       nodeEnv: 'test',
-      bootstrapDefaults: (tenantId) => bootstrap.ensureDefaultPackage(tenantId).then(() => undefined),
     });
 
-    await admin.upsertSettings(tenant.id, {
-      provider: 'OPENAI',
-      model: AI_PROVIDER_MODEL_CATALOG.OPENAI.defaultModel,
-      status: 'DISABLED',
-    });
+    await admin.updateTenantSettings(tenant.id, { consultantEnabled: true });
+    await admin.updateTenantSettings(tenant.id, { proactiveEnabled: true });
+    await admin.updateGlobalSettings(
+      { ...CODE_DEFAULT_GLOBAL_CONSULTANT_SETTINGS, consultantName: 'Alfred' },
+      (await seedUser(tenant.id, 'actor@acme.test')).id,
+    );
     expect(await prisma.proactiveTriggerConfiguration.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await prisma.proactiveTriggerBootstrap.count({ where: { tenantId: tenant.id } })).toBe(0);
 
-    await admin.upsertSettings(tenant.id, {
-      provider: 'OPENAI',
-      model: AI_PROVIDER_MODEL_CATALOG.OPENAI.defaultModel,
-      status: 'ACTIVE',
-    });
+    await bootstrap.ensureDefaultPackage(tenant.id);
     const first = await prisma.proactiveTriggerConfiguration.findMany({ where: { tenantId: tenant.id } });
     expect(first).toHaveLength(9);
     expect(first.every((row) => row.active)).toBe(true);
     expect(await prisma.analyticalEvent.count({ where: { tenantId: tenant.id } })).toBe(0);
 
-    await admin.upsertSettings(tenant.id, {
-      provider: 'OPENAI',
-      model: AI_PROVIDER_MODEL_CATALOG.OPENAI.defaultModel,
-      status: 'ACTIVE',
-    });
+    await bootstrap.ensureDefaultPackage(tenant.id);
     expect(await prisma.proactiveTriggerConfiguration.count({ where: { tenantId: tenant.id } })).toBe(9);
   });
 
@@ -215,6 +222,7 @@ describe('bootstrap dos gatilhos padrão', () => {
         engine: engineFor(WITHOUT_PLANNING),
         insights,
         enqueueNarration: async () => undefined,
+        isProactiveEnabled: async () => true,
       },
       tenant.id,
     );
@@ -260,11 +268,7 @@ describe('fluxo proativo da Lia', () => {
     const userA = await seedUser(tenant.id, 'a@acme.test');
     const userB = await seedUser(tenant.id, 'b@acme.test');
     const outsider = await seedUser(other.id, 'c@acme.test');
-    await settings.upsertSettings(tenant.id, {
-      provider: 'OPENAI',
-      model: AI_PROVIDER_MODEL_CATALOG.OPENAI.defaultModel,
-      status: 'ACTIVE',
-    });
+    await enableProactive(tenant.id);
     await bootstrap.ensureDefaultPackage(tenant.id);
 
     await runProactiveTenantEvaluation(
@@ -272,6 +276,7 @@ describe('fluxo proativo da Lia', () => {
         engine: engineFor(WITHOUT_PLANNING),
         insights,
         enqueueNarration: async () => undefined,
+        isProactiveEnabled,
         now: NOW,
       },
       tenant.id,
@@ -286,6 +291,7 @@ describe('fluxo proativo da Lia', () => {
         enqueueNarration: async (insightId) => {
           queued.push(insightId);
         },
+        isProactiveEnabled,
         now: NOW,
       },
       tenant.id,
@@ -301,6 +307,7 @@ describe('fluxo proativo da Lia', () => {
         engine: engineFor(AT_92),
         insights,
         enqueueNarration: async () => undefined,
+        isProactiveEnabled,
         now: NOW,
       },
       tenant.id,
@@ -441,17 +448,14 @@ describe('fluxo proativo da Lia', () => {
 
   it('credencial ausente preserva o insight e não chama o provider', async () => {
     const tenant = await seedTenant('lia-sem-chave');
-    await settings.upsertSettings(tenant.id, {
-      provider: 'OPENAI',
-      model: AI_PROVIDER_MODEL_CATALOG.OPENAI.defaultModel,
-      status: 'ACTIVE',
-    });
+    await enableProactive(tenant.id);
     await bootstrap.ensureDefaultPackage(tenant.id);
     await runProactiveTenantEvaluation(
       {
         engine: engineFor(AT_92),
         insights,
         enqueueNarration: async () => undefined,
+        isProactiveEnabled,
         now: NOW,
       },
       tenant.id,
@@ -463,5 +467,59 @@ describe('fluxo proativo da Lia', () => {
     expect(calls).toHaveLength(0);
     expect((await insights.findByTenant(tenant.id, awaiting!.id))?.narrationStatus).toBe('NARRATION_FAILED');
     expect(await prisma.analyticalEvent.count({ where: { tenantId: tenant.id } })).toBeGreaterThan(0);
+  });
+
+  it('empresa que só herda o global (chat ativo) não avalia, não narra e não chama o provider', async () => {
+    const tenant = await seedTenant('herda-global');
+    const effective = await settings.resolve(tenant.id);
+    expect(effective).toMatchObject({ status: 'ACTIVE', proactiveEnabled: false, hasTenantComplements: false });
+
+    await bootstrap.ensureDefaultPackage(tenant.id);
+    const skipped = await runProactiveTenantEvaluation(
+      {
+        engine: engineFor(AT_92),
+        insights,
+        enqueueNarration: async () => undefined,
+        isProactiveEnabled,
+        now: NOW,
+      },
+      tenant.id,
+    );
+    expect(skipped).toEqual({ evaluated: 0, created: 0, reused: 0, narrationQueued: 0 });
+    expect(await prisma.analyticalEvent.count({ where: { tenantId: tenant.id } })).toBe(0);
+
+    // Backlog hipotético (insight aguardando de antes): a narração continua bloqueada.
+    await runProactiveTenantEvaluation(
+      {
+        engine: engineFor(AT_92),
+        insights,
+        enqueueNarration: async () => undefined,
+        isProactiveEnabled: async () => true,
+        now: NOW,
+      },
+      tenant.id,
+    );
+    const [awaiting] = await insights.listAwaitingNarration(tenant.id);
+    expect(awaiting).toBeTruthy();
+    const calls: GenerationInput[] = [];
+    await expect(narration({ calls }).narrate({ tenantId: tenant.id, insightId: awaiting!.id })).resolves.toBe(
+      'skipped',
+    );
+    expect(calls).toHaveLength(0);
+    expect(await prisma.aiRun.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect((await insights.findByTenant(tenant.id, awaiting!.id))?.narrationStatus).toBe('AWAITING_NARRATION');
+  });
+
+  it('desligar o Consultor da empresa também desliga a proatividade efetiva', async () => {
+    const tenant = await seedTenant('proativo-desligado');
+    await enableProactive(tenant.id);
+    expect(await isProactiveEnabled(tenant.id)).toBe(true);
+    await consultantConfig.upsertTenantComplements(
+      tenant.id,
+      { consultantEnabled: false },
+      CODE_DEFAULT_GLOBAL_CONSULTANT_SETTINGS,
+    );
+    expect(await isProactiveEnabled(tenant.id)).toBe(false);
+    expect((await settings.resolve(tenant.id))?.status).toBe('DISABLED');
   });
 });

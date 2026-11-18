@@ -10,16 +10,14 @@ import {
 import { AdvisorDomainError } from '../domain/advisor-domain-error.js';
 import { resolveConsultantDisplayName } from '../domain/consultant-name.js';
 import type {
-  AiConversationRecord,
-  AiMessageRecord,
-  AiProviderId,
-  AiTenantSettingsRecord,
-} from '../domain/types.js';
+  ConsultantSettingsSource,
+  ConsultantSettingsView,
+} from '../domain/effective-consultant-config.js';
+import type { AiConversationRecord, AiMessageRecord, AiProviderId } from '../domain/types.js';
 import type {
   AdvisorConversationActor,
   AdvisorConversationRepository,
 } from '../repositories/advisor-conversation.repository.js';
-import type { AdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
 import type {
   PublicConsultantConversation,
   PublicConsultantConversationDetail,
@@ -35,7 +33,7 @@ const SAFE_UNAVAILABLE_MESSAGE = 'O Consultor está temporariamente indisponíve
 
 export type ConsultantAvailabilityInput = {
   readonly settings: Pick<
-    AiTenantSettingsRecord,
+    ConsultantSettingsView,
     'tenantId' | 'status' | 'provider' | 'consultantName'
   > | null;
   readonly tenantId: string;
@@ -114,7 +112,8 @@ export type ConsultantService = {
 };
 
 export function createConsultantService(deps: {
-  readonly settings: Pick<AdvisorSettingsRepository, 'findSettingsByTenant'>;
+  /** Configuração efetiva (global + tenant). Ver createEffectiveConsultantConfigResolver. */
+  readonly settings: ConsultantSettingsSource;
   readonly conversations: Pick<
     AdvisorConversationRepository,
     | 'createConversation'

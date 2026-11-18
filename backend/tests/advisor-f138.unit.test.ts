@@ -80,7 +80,7 @@ describe('F13.8.1 ativação com credencial', () => {
     ).toBeNull();
   });
 
-  it('admin upsert recusa ACTIVE sem credencial em development', async () => {
+  it('admin global recusa habilitar sem credencial do provider em development', async () => {
     const tenantId = '8b7e9b53-3435-476a-be47-56908ca846c5';
     const service = createAdminConsultantService({
       nodeEnv: 'development',
@@ -90,14 +90,15 @@ describe('F13.8.1 ativação com credencial', () => {
           return id === tenantId ? ({ id } as never) : null;
         },
       } as never,
-      settings: {
-        async findSettingsByTenant() {
+      config: {
+        async findGlobal() {
           return null;
         },
-        async upsertSettings() {
-          throw new Error('não deveria persistir ACTIVE sem credencial');
+        async saveGlobal() {
+          throw new Error('não deveria persistir global habilitado sem credencial');
         },
-      },
+      } as never,
+      resolver: { async resolve() { return null; } },
       knowledge: {
         async listKnowledge() {
           return [];
@@ -106,11 +107,19 @@ describe('F13.8.1 ativação com credencial', () => {
     });
 
     await expect(
-      service.upsertSettings(tenantId, {
-        provider: 'OPENAI',
-        model: 'gpt-4o-mini',
-        status: 'ACTIVE',
-      }),
+      service.updateGlobalSettings(
+        {
+          enabled: true,
+          provider: 'OPENAI',
+          model: 'gpt-5.4-mini',
+          consultantName: 'Alfred',
+          tonePreset: 'CONSULTIVO',
+          tone: null,
+          emojiPreference: 'MODERATE',
+          guidelines: null,
+        },
+        'actor-1',
+      ),
     ).rejects.toBeInstanceOf(ConflictError);
   });
 });

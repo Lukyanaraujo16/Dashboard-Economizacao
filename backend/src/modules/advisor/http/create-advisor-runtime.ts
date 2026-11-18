@@ -30,8 +30,11 @@ import { createAdvisorKnowledgeDocumentRepository } from '../repositories/adviso
 import { createAdvisorKnowledgeRepository } from '../repositories/advisor-knowledge.repository.js';
 import { createAdvisorAnalyticalResultRepository } from '../repositories/advisor-analytical-result.repository.js';
 import { createAdvisorRunRepository } from '../repositories/advisor-run.repository.js';
-import { createAdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
-import type { AdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
+import { createConsultantConfigRepository } from '../repositories/consultant-config.repository.js';
+import {
+  createEffectiveConsultantConfigResolver,
+  type EffectiveConsultantConfigResolver,
+} from '../services/effective-consultant-config.service.js';
 import type { ConsultantRateLimiter } from '../domain/consultant-rate-limit.js';
 import {
   createAdvisorAnalyticalToolExecutor,
@@ -68,7 +71,8 @@ export type AdvisorRuntimeEnvironment = Pick<
   Partial<Pick<Environment, 'integrationEncryptionKey' | 'advisorMode'>>;
 
 export type AdvisorRuntime = {
-  readonly settings: AdvisorSettingsRepository;
+  /** Configuração efetiva do Consultor (global + tenant). */
+  readonly settings: EffectiveConsultantConfigResolver;
   readonly conversations: AdvisorConversationRepository;
   readonly send: SendAdvisorMessage;
   readonly providers: IaProviderRegistry;
@@ -138,7 +142,9 @@ export function createResolveProviderApiKey(deps: {
 export function createAdvisorRuntime(options: CreateAdvisorRuntimeOptions = {}): AdvisorRuntime {
   const environment = options.environment ?? loadEnvironment();
   const prisma = getPrismaClient();
-  const settings = createAdvisorSettingsRepository(prisma);
+  const settings = createEffectiveConsultantConfigResolver({
+    repository: createConsultantConfigRepository(prisma),
+  });
   const knowledge = createAdvisorKnowledgeRepository(prisma);
   const documentKnowledge = createAdvisorKnowledgeDocumentRepository(prisma);
   const conversations = createAdvisorConversationRepository(prisma);

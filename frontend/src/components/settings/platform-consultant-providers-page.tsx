@@ -101,7 +101,14 @@ function formatConfiguredAt(value: string | null): string | null {
   });
 }
 
-export function PlatformConsultantProvidersPage() {
+type PlatformConsultantProvidersPageProps = {
+  /** Nível do título principal; use `h2` quando a seção é composta abaixo de outro `h1`. */
+  readonly headingLevel?: 'h1' | 'h2';
+};
+
+export function PlatformConsultantProvidersPage({
+  headingLevel = 'h1',
+}: PlatformConsultantProvidersPageProps = {}) {
   const [providers, setProviders] = useState<readonly ConsultantProviderStatus[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [drafts, setDrafts] = useState<Record<ConsultantProviderId, string>>({
@@ -190,7 +197,7 @@ export function PlatformConsultantProvidersPage() {
   return (
     <div className={companyStyles.page}>
       <div className={companyStyles.formIntro}>
-        <Typography as="h1" variant="heading">
+        <Typography as={headingLevel} variant="heading">
           Credenciais do Consultor
         </Typography>
         <Typography as="p" variant="body" className={companyStyles.formDescription}>

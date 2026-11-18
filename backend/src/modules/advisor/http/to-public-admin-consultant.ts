@@ -2,12 +2,18 @@ import { AI_PROVIDER_MODEL_CATALOG } from '../domain/ai-provider-models.js';
 import { toPublicEmojiPreferenceOptions } from '../domain/emoji-preference.js';
 import { toPublicTonePresetOptions } from '../domain/tone-presets.js';
 import type {
+  EffectiveConsultantConfig,
+  GlobalConsultantSettings,
+} from '../domain/effective-consultant-config.js';
+import type {
   AiKnowledgeDocumentRecord,
   AiKnowledgeEntryRecord,
   AiProviderId,
-  AiTenantSettingsRecord,
 } from '../domain/types.js';
+import type { GlobalConsultantSettingsVersionRecord } from '../repositories/consultant-config.repository.js';
 import type {
+  PublicAdminConsultantGlobalSettings,
+  PublicAdminConsultantGlobalVersion,
   PublicAdminConsultantSettings,
   PublicConsultantOptions,
   PublicKnowledgeDocument,
@@ -23,39 +29,67 @@ function providerLabel(id: AiProviderId): string {
   }
 }
 
-export function toUnconfiguredAdminConsultantSettings(): PublicAdminConsultantSettings {
+export function toPublicAdminConsultantSettings(
+  effective: EffectiveConsultantConfig,
+): PublicAdminConsultantSettings {
   return {
-    configured: false,
-    status: 'NOT_CONFIGURED',
-    provider: null,
-    model: null,
-    consultantName: null,
-    businessSegment: null,
-    businessDescription: null,
-    adminPrompt: null,
-    tonePreset: null,
-    tone: null,
-    emojiPreference: null,
+    configured: true,
+    status: effective.status,
+    disabledReason: effective.disabledReason,
+    companyName: effective.companyName,
+    consultantEnabled: effective.consultantEnabled,
+    proactiveEnabled: effective.proactiveRequested,
+    proactiveEffective: effective.proactiveEnabled,
+    hasTenantComplements: effective.hasTenantComplements,
+    settingsVersion: effective.settingsVersion,
+    provider: effective.provider,
+    model: effective.model,
+    consultantName: effective.consultantName,
+    businessSegment: effective.businessSegment,
+    businessDescription: effective.businessDescription,
+    adminPrompt: effective.adminPrompt,
+    tonePreset: effective.tonePreset,
+    tone: effective.tone,
+    emojiPreference: effective.emojiPreference,
+    globalEnabled: effective.globalEnabled,
     updatedAt: null,
   };
 }
 
-export function toPublicAdminConsultantSettings(
-  record: AiTenantSettingsRecord,
-): PublicAdminConsultantSettings {
+export function toPublicGlobalSettings(
+  settings: GlobalConsultantSettings,
+  updatedAt: Date | null,
+): PublicAdminConsultantGlobalSettings {
   return {
-    configured: true,
-    status: record.status,
+    version: settings.version,
+    enabled: settings.enabled,
+    provider: settings.provider,
+    model: settings.model,
+    consultantName: settings.consultantName,
+    tonePreset: settings.tonePreset,
+    tone: settings.tone,
+    emojiPreference: settings.emojiPreference,
+    guidelines: settings.guidelines,
+    updatedAt: updatedAt === null ? null : updatedAt.toISOString(),
+  };
+}
+
+export function toPublicGlobalVersion(
+  record: GlobalConsultantSettingsVersionRecord,
+): PublicAdminConsultantGlobalVersion {
+  return {
+    version: record.version,
+    enabled: record.enabled,
     provider: record.provider,
     model: record.model,
     consultantName: record.consultantName,
-    businessSegment: record.businessSegment,
-    businessDescription: record.businessDescription,
-    adminPrompt: record.adminPrompt,
     tonePreset: record.tonePreset,
     tone: record.tone,
     emojiPreference: record.emojiPreference,
-    updatedAt: record.updatedAt.toISOString(),
+    guidelines: record.guidelines,
+    restoredFromVersion: record.restoredFromVersion,
+    createdAt: record.createdAt.toISOString(),
+    createdByName: record.createdByName,
   };
 }
 

@@ -11,7 +11,7 @@ Em caso de conflito, `docs/` prevalece.
 | Arquitetura e decisões | `docs/02-arquitetura.md`, `docs/08-decisoes-tecnicas.md`, `docs/adr/` |
 | Fórmulas e semântica financeira | `docs/11-regras-analiticas.md` |
 | Multiempresa (tenant) | `docs/09.9-multiempresa.md` |
-| Camada de IA (Consultor/Alfred) | `docs/09.24-convencoes-ia.md` |
+| Camada de IA (Consultor/Alfred) | `docs/09.24-convencoes-ia.md`, `docs/adr/ADR-052-consultor-configuracao-global.md` |
 | Trilha de resultado e resolução de entidades | `docs/20-consultor-trilha-de-resultado.md` |
 | Continuidade analítica e interpretação | `docs/21-continuidade-analitica-conversacional.md` |
 | Integração Conta Azul | `docs/04-api-conta-azul.md`, `docs/18-arquitetura-integracao-conta-azul.md` |

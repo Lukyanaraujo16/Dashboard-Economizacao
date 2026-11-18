@@ -41,6 +41,14 @@ const options: ConsultantOptions = {
 const configured: ConsultantSettings = {
   configured: true,
   status: 'ACTIVE',
+  disabledReason: null,
+  companyName: 'Alpha Co',
+  consultantEnabled: true,
+  proactiveEnabled: false,
+  proactiveEffective: false,
+  hasTenantComplements: true,
+  settingsVersion: 1,
+  globalEnabled: true,
   provider: 'OPENAI',
   model: 'gpt-4o-mini',
   consultantName: 'Lia',
@@ -220,7 +228,6 @@ async function openKnowledgeStep() {
       hydrateOnMount: true,
     },
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Gerenciar conhecimentos' }));
   expect(await screen.findByTestId('consultant-knowledge-documents')).toBeTruthy();
 }
 

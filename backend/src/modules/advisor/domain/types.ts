@@ -282,4 +282,6 @@ export type CreateAiRunInput = {
   readonly durationMs?: number | null;
   readonly errorCode?: AiRunErrorCode | null;
   readonly finishedAt?: Date | null;
+  /** Versão da configuração global do Consultor usada (rastreabilidade). */
+  readonly settingsVersion?: number | null;
 };

@@ -4,7 +4,7 @@ import type { AiProviderId } from '../domain/types.js';
 import { buildProactiveNarrationBlocks } from '../domain/proactive-narration-prompt.js';
 import { logProactive } from '../domain/schedule-proactive-evaluation.js';
 import type { AdvisorRunRepository } from '../repositories/advisor-run.repository.js';
-import type { AdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
+import type { ConsultantSettingsSource } from '../domain/effective-consultant-config.js';
 import type { ProactiveInsightRepository } from '../repositories/proactive-insight.repository.js';
 
 const NARRATION_TITLE_MAX = 180;
@@ -32,7 +32,8 @@ function categorize(error: unknown): { readonly status: 'FAILED' | 'TIMEOUT'; re
 
 export function createProactiveNarrationService(deps: {
   readonly insights: ProactiveInsightRepository;
-  readonly settings: AdvisorSettingsRepository;
+  /** Configuração efetiva. Narra só com chat ativo E proactiveEnabled explícito no tenant. */
+  readonly settings: ConsultantSettingsSource;
   readonly runs: AdvisorRunRepository;
   readonly providers: IaProviderRegistry;
   readonly resolveProviderApiKey: (provider: AiProviderId) => Promise<string | null>;
@@ -53,7 +54,7 @@ export function createProactiveNarrationService(deps: {
       }
 
       const settings = await deps.settings.findSettingsByTenant(input.tenantId);
-      if (!settings || settings.status !== 'ACTIVE') {
+      if (!settings || settings.status !== 'ACTIVE' || settings.proactiveEnabled !== true) {
         logProactive('proactive_narration', {
           tenantId: input.tenantId,
           insightId: input.insightId,
@@ -74,6 +75,7 @@ export function createProactiveNarrationService(deps: {
           runType: 'PROACTIVE_NARRATION',
           provider: settings.provider,
           model: settings.model,
+          settingsVersion: settings.settingsVersion ?? null,
           status: 'FAILED',
           errorCode: 'AUTH',
           durationMs: Date.now() - started,
@@ -118,6 +120,7 @@ export function createProactiveNarrationService(deps: {
           runType: 'PROACTIVE_NARRATION',
           provider: settings.provider,
           model: settings.model,
+          settingsVersion: settings.settingsVersion ?? null,
           status: 'SUCCEEDED',
           inputTokens: output.usage.inputTokens,
           outputTokens: output.usage.outputTokens,
@@ -142,6 +145,7 @@ export function createProactiveNarrationService(deps: {
           runType: 'PROACTIVE_NARRATION',
           provider: settings.provider,
           model: settings.model,
+          settingsVersion: settings.settingsVersion ?? null,
           status: classified.status,
           errorCode: classified.code,
           durationMs: Date.now() - started,

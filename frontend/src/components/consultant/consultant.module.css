@@ -22,6 +22,9 @@
   align-items: center;
   justify-content: center;
   width: 3.25rem;
+  /* No hover, width vira auto (não animável): sem piso o botão encolhe à largura do ícone
+     por alguns frames e o primeiro clique cai fora dele. */
+  min-width: 3.25rem;
   max-width: 3.25rem;
   height: 3.25rem;
   padding: 0;

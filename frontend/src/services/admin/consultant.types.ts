@@ -2,8 +2,6 @@ export type ConsultantProviderId = 'OPENAI' | 'ANTHROPIC';
 
 export type ConsultantStatus = 'ACTIVE' | 'DISABLED';
 
-export type ConsultantSettingsStatus = ConsultantStatus | 'NOT_CONFIGURED';
-
 export type ConsultantKnowledgeStatus = 'ACTIVE' | 'DISABLED';
 
 export type ConsultantKnowledgeContentType = 'TEXT';
@@ -18,20 +16,95 @@ export type ConsultantTonePreset =
 
 export type ConsultantEmojiPreference = 'NONE' | 'MODERATE' | 'FREE';
 
-/** Registro público de configuração do Consultor por empresa. */
+/** Motivo de o Consultor estar desativado para a empresa. */
+export type ConsultantDisabledReason = 'GLOBAL' | 'TENANT';
+
+/**
+ * Configuração do Consultor por empresa. Provider, modelo, nome, tom e emojis são
+ * herdados da configuração global (somente leitura aqui).
+ */
 export type ConsultantSettings = {
-  readonly configured: boolean;
-  readonly status: ConsultantSettingsStatus;
-  readonly provider: ConsultantProviderId | null;
-  readonly model: string | null;
-  readonly consultantName: string | null;
+  readonly configured: true;
+  readonly status: ConsultantStatus;
+  readonly disabledReason: ConsultantDisabledReason | null;
+  readonly companyName: string | null;
+  /** Escolhas gravadas pela empresa. */
+  readonly consultantEnabled: boolean;
+  readonly proactiveEnabled: boolean;
+  /** Proatividade efetiva (escolha da empresa e Consultor ativo). */
+  readonly proactiveEffective: boolean;
+  readonly hasTenantComplements: boolean;
+  readonly settingsVersion: number | null;
+  readonly provider: ConsultantProviderId;
+  readonly model: string;
+  readonly consultantName: string;
   readonly businessSegment: string | null;
   readonly businessDescription: string | null;
   readonly adminPrompt: string | null;
-  readonly tonePreset: ConsultantTonePreset | null;
+  readonly tonePreset: ConsultantTonePreset;
   readonly tone: string | null;
-  readonly emojiPreference: ConsultantEmojiPreference | null;
+  readonly emojiPreference: ConsultantEmojiPreference;
+  readonly globalEnabled: boolean;
   readonly updatedAt: string | null;
+};
+
+/** Campos que a empresa pode alterar (PATCH-like: todos opcionais). */
+export type UpdateTenantConsultantInput = {
+  readonly consultantEnabled?: boolean;
+  readonly proactiveEnabled?: boolean;
+  readonly businessSegment?: string | null;
+  readonly businessDescription?: string | null;
+  readonly adminPrompt?: string | null;
+};
+
+/** Configuração global do Consultor (vale para todas as empresas). */
+export type ConsultantGlobalSettings = {
+  readonly version: number | null;
+  readonly enabled: boolean;
+  readonly provider: ConsultantProviderId;
+  readonly model: string;
+  readonly consultantName: string;
+  readonly tonePreset: ConsultantTonePreset;
+  readonly tone: string | null;
+  readonly emojiPreference: ConsultantEmojiPreference;
+  readonly guidelines: string | null;
+  readonly updatedAt: string | null;
+};
+
+export type UpdateConsultantGlobalSettingsInput = {
+  readonly enabled: boolean;
+  readonly provider: ConsultantProviderId;
+  readonly model: string;
+  readonly consultantName: string;
+  readonly tonePreset: ConsultantTonePreset;
+  readonly tone: string | null;
+  readonly emojiPreference: ConsultantEmojiPreference;
+  readonly guidelines: string | null;
+};
+
+export type ConsultantGlobalSettingsVersion = {
+  readonly version: number;
+  readonly enabled: boolean;
+  readonly provider: ConsultantProviderId;
+  readonly model: string;
+  readonly consultantName: string;
+  readonly tonePreset: ConsultantTonePreset;
+  readonly tone: string | null;
+  readonly emojiPreference: ConsultantEmojiPreference;
+  readonly guidelines: string | null;
+  readonly restoredFromVersion: number | null;
+  readonly createdAt: string;
+  readonly createdByName: string | null;
+};
+
+export type ConsultantGlobalSettingsVersionPage = {
+  readonly data: readonly ConsultantGlobalSettingsVersion[];
+  readonly pagination: {
+    readonly limit: number;
+    readonly offset: number;
+    readonly total: number;
+    readonly hasMore: boolean;
+  };
 };
 
 export type ConsultantModelOption = {
@@ -104,19 +177,6 @@ export type ConsultantKnowledgeDocument = {
   readonly processedAt: string | null;
 };
 
-export type UpdateConsultantSettingsInput = {
-  readonly status: ConsultantStatus;
-  readonly provider: ConsultantProviderId;
-  readonly model: string;
-  readonly consultantName: string | null;
-  readonly businessSegment: string | null;
-  readonly businessDescription: string | null;
-  readonly adminPrompt: string | null;
-  readonly tonePreset: ConsultantTonePreset;
-  readonly tone: string | null;
-  readonly emojiPreference: ConsultantEmojiPreference;
-};
-
 export type CreateConsultantKnowledgeInput = {
   readonly title: string;
   readonly content: string;
@@ -150,6 +210,7 @@ export const CONSULTANT_FIELD_LIMITS = {
   businessSegment: 120,
   businessDescription: 2_000,
   adminPrompt: 4_000,
+  guidelines: 4_000,
   tone: 500,
   knowledgeTitle: 200,
   knowledgeContent: 8_000,

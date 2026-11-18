@@ -167,6 +167,7 @@ const proactiveEvaluationWorker = createProactiveEvaluationWorker({
         insights: proactiveRuntime.insights,
         enqueueNarration: (insightId) =>
           proactiveNarrationPublisher.enqueue({ tenantId, insightId }),
+        isProactiveEnabled: proactiveRuntime.isProactiveEnabled,
       },
       tenantId,
     ).then(() => undefined),

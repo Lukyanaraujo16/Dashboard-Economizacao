@@ -5,7 +5,6 @@ import { CONSULTANT_FIELD_LIMITS, type ConsultantKnowledgeEntry } from '../../se
 import { Badge, Button, FormField, Input, Typography } from '../ui';
 import { UI_ICON_STROKE } from '../ui/icons';
 import { cx } from '../ui/utils/cx';
-import { excerptKnowledge } from './consultant-setup-copy';
 import styles from './companies.module.css';
 import localStyles from './company-consultant.module.css';
 
@@ -15,6 +14,14 @@ export type KnowledgeDraft = {
 };
 
 export const EMPTY_KNOWLEDGE_DRAFT: KnowledgeDraft = { title: '', content: '' };
+
+export function excerptKnowledge(content: string, maxLength = 120): string {
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
+}
 
 type ConsultantKnowledgePanelProps = {
   readonly draft: KnowledgeDraft;

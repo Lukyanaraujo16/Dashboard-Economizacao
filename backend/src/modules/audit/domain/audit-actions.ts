@@ -38,6 +38,8 @@ export const AUDIT_ACTIONS = {
   PLATFORM_BRANDING_FAVICON_UPDATED: 'platform_branding.favicon_updated',
   PLATFORM_BRANDING_FAVICON_REMOVED: 'platform_branding.favicon_removed',
   CONSULTANT_SETTINGS_UPDATED: 'consultant.settings_updated',
+  CONSULTANT_GLOBAL_SETTINGS_UPDATED: 'consultant.global_settings_updated',
+  CONSULTANT_GLOBAL_SETTINGS_RESTORED: 'consultant.global_settings_restored',
   CONSULTANT_PROVIDER_CREDENTIAL_SET: 'consultant.provider_credential_set',
   CONSULTANT_PROVIDER_CREDENTIAL_REMOVED: 'consultant.provider_credential_removed',
   KNOWLEDGE_ENTRY_CREATED: 'knowledge_entry.created',

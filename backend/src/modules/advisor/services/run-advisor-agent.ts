@@ -30,6 +30,16 @@ const AGENT_DROPPED_BLOCKS = new Set([
 ]);
 
 /**
+ * Blocos que o modo agente descarta: o builder nem os conta no orçamento de caracteres
+ * (histórico vai como turnos reais; UI/ANALYTICAL legados não são usados).
+ */
+export const ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS = new Set<AdvisorContextBlock['type']>([
+  'CONVERSATION_HISTORY',
+  'ANALYTICAL_FACTS',
+  'UI_CONTEXT',
+]);
+
+/**
  * FINANCIAL_FACTS pré-carregado é do mês aberto na Dashboard. Fora do mês corrente ele fazia
  * "este mês" ser respondido com outro mês sem consulta; nesse caso o agente consulta via tool.
  */

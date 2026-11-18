@@ -1,5 +1,5 @@
-import { PlatformConsultantProvidersPage } from '../../../../src/components/settings/platform-consultant-providers-page';
+import { PlatformConsultantPage } from '../../../../src/components/settings/platform-consultant-page';
 
 export default function ConsultorPlataformaPage() {
-  return <PlatformConsultantProvidersPage />;
+  return <PlatformConsultantPage />;
 }

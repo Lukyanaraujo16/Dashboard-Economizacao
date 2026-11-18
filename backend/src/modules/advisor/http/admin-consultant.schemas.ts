@@ -9,24 +9,40 @@ import {
   type AiTonePreset,
 } from '../domain/types.js';
 import { assertAllowedAiModel, isAiProviderId } from '../domain/ai-provider-models.js';
-import { CONSULTANT_NAME_MAX_LENGTH, assertConsultantName } from '../domain/consultant-name.js';
+import { assertConsultantName } from '../domain/consultant-name.js';
 import { isAiEmojiPreference } from '../domain/emoji-preference.js';
 import { isAiTonePreset } from '../domain/tone-presets.js';
 import { ADVISOR_ADMIN_FIELD_LIMITS } from './public-dtos.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const PUT_SETTINGS_BODY_KEYS = new Set([
-  'status',
+const PUT_GLOBAL_SETTINGS_BODY_KEYS = new Set([
+  'enabled',
   'provider',
   'model',
   'consultantName',
-  'businessSegment',
-  'businessDescription',
-  'adminPrompt',
   'tonePreset',
   'tone',
   'emojiPreference',
+  'guidelines',
+]);
+/** Campos que agora só existem na configuração global. */
+const GLOBAL_ONLY_TENANT_KEYS = new Set([
+  'provider',
+  'model',
+  'consultantName',
+  'tonePreset',
+  'tone',
+  'emojiPreference',
+  'guidelines',
+]);
+const PUT_TENANT_CONSULTANT_BODY_KEYS = new Set([
+  'consultantEnabled',
+  'proactiveEnabled',
+  'status',
+  'businessSegment',
+  'businessDescription',
+  'adminPrompt',
 ]);
 const PUT_PROVIDER_CREDENTIAL_KEYS = new Set(['credential']);
 const CREATE_KNOWLEDGE_BODY_KEYS = new Set(['title', 'content', 'status', 'contentType']);
@@ -125,34 +141,38 @@ function parseOptionalNullableBoundedString(
   return value;
 }
 
-export type PutAdminConsultantRequestBody = {
-  readonly status: AiConsultantStatus;
+export type PutAdminConsultantGlobalBody = {
+  readonly enabled: boolean;
   readonly provider: AiProviderId;
   readonly model: string;
-  readonly consultantName?: string | null;
-  readonly businessSegment?: string | null;
-  readonly businessDescription?: string | null;
-  readonly adminPrompt?: string | null;
-  readonly tonePreset?: AiTonePreset;
-  readonly tone?: string | null;
-  readonly emojiPreference?: AiEmojiPreference;
+  readonly consultantName: string;
+  readonly tonePreset: AiTonePreset;
+  readonly tone: string | null;
+  readonly emojiPreference: AiEmojiPreference;
+  readonly guidelines: string | null;
 };
 
 export type PutAdminProviderCredentialBody = {
   readonly credential: string;
 };
 
-export function parsePutAdminConsultantRequestBody(body: unknown): PutAdminConsultantRequestBody {
-  const record = assertObjectBody(body, 'Payload do Consultor');
-  rejectUnknownKeys(record, PUT_SETTINGS_BODY_KEYS, 'Payload do Consultor');
+function trimmedOrNull(value: string | null | undefined): string | null {
+  if (value == null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+/** PUT global: substituição completa (todos os campos obrigatórios exceto tone/guidelines). */
+export function parsePutAdminConsultantGlobalBody(body: unknown): PutAdminConsultantGlobalBody {
+  const record = assertObjectBody(body, 'Configuração global do Consultor');
+  rejectUnknownKeys(record, PUT_GLOBAL_SETTINGS_BODY_KEYS, 'Configuração global do Consultor');
 
   const details: Array<{ field: string; issue: string }> = [];
 
-  if (
-    typeof record.status !== 'string' ||
-    !(AI_CONSULTANT_STATUSES as readonly string[]).includes(record.status)
-  ) {
-    details.push({ field: 'status', issue: 'invalid_enum' });
+  if (typeof record.enabled !== 'boolean') {
+    details.push({ field: 'enabled', issue: 'required_boolean' });
   }
 
   let provider: AiProviderId | undefined;
@@ -169,6 +189,122 @@ export function parsePutAdminConsultantRequestBody(body: unknown): PutAdminConsu
       assertAllowedAiModel(provider, record.model);
     } catch {
       details.push({ field: 'model', issue: 'not_allowed' });
+    }
+  }
+
+  if (typeof record.consultantName !== 'string' || record.consultantName.trim().length === 0) {
+    details.push({ field: 'consultantName', issue: 'required_string' });
+  } else {
+    try {
+      assertConsultantName(record.consultantName);
+    } catch {
+      details.push({ field: 'consultantName', issue: 'invalid_content' });
+    }
+  }
+
+  let tonePreset: AiTonePreset | undefined;
+  if (typeof record.tonePreset !== 'string' || !isAiTonePreset(record.tonePreset)) {
+    details.push({ field: 'tonePreset', issue: 'invalid_enum' });
+  } else {
+    tonePreset = record.tonePreset;
+  }
+
+  const tone = parseOptionalNullableBoundedString(
+    record.tone,
+    'tone',
+    ADVISOR_ADMIN_FIELD_LIMITS.tone,
+    details,
+  );
+  if (typeof tone === 'string' && hasControlCharacters(tone.replace(/[\n\r\t]/g, ' '))) {
+    details.push({ field: 'tone', issue: 'invalid_content' });
+  }
+  if (tonePreset === 'PERSONALIZADO' && trimmedOrNull(tone) === null) {
+    details.push({ field: 'tone', issue: 'required_for_custom_preset' });
+  }
+
+  let emojiPreference: AiEmojiPreference | undefined;
+  if (typeof record.emojiPreference !== 'string' || !isAiEmojiPreference(record.emojiPreference)) {
+    details.push({ field: 'emojiPreference', issue: 'invalid_enum' });
+  } else {
+    emojiPreference = record.emojiPreference;
+  }
+
+  const guidelines = parseOptionalNullableBoundedString(
+    record.guidelines,
+    'guidelines',
+    ADVISOR_ADMIN_FIELD_LIMITS.globalGuidelines,
+    details,
+  );
+
+  if (details.length > 0) {
+    throw new ValidationError('Configuração global do Consultor inválida.', { details });
+  }
+
+  return {
+    enabled: record.enabled as boolean,
+    provider: provider!,
+    model: (record.model as string).trim(),
+    consultantName: (record.consultantName as string).trim(),
+    tonePreset: tonePreset!,
+    tone: tonePreset === 'PERSONALIZADO' ? trimmedOrNull(tone) : null,
+    emojiPreference: emojiPreference!,
+    guidelines: trimmedOrNull(guidelines),
+  };
+}
+
+export type PutAdminTenantConsultantBody = {
+  readonly consultantEnabled?: boolean;
+  readonly proactiveEnabled?: boolean;
+  readonly businessSegment?: string | null;
+  readonly businessDescription?: string | null;
+  readonly adminPrompt?: string | null;
+};
+
+/**
+ * PUT por empresa: só complementos e interruptores (patch parcial).
+ * Campos globais são recusados (managed_globally) para que clientes antigos não
+ * sobrescrevam a configuração global em silêncio. status ACTIVE|DISABLED = alias legado de consultantEnabled.
+ */
+export function parsePutAdminTenantConsultantBody(body: unknown): PutAdminTenantConsultantBody {
+  const record = assertObjectBody(body, 'Payload do Consultor');
+  const managedGlobally = Object.keys(record).filter((key) => GLOBAL_ONLY_TENANT_KEYS.has(key));
+  if (managedGlobally.length > 0) {
+    throw new ValidationError(
+      'Provedor, modelo, nome, tom, emojis e diretrizes são definidos na configuração global do Consultor.',
+      { details: managedGlobally.map((field) => ({ field, issue: 'managed_globally' })) },
+    );
+  }
+  rejectUnknownKeys(record, PUT_TENANT_CONSULTANT_BODY_KEYS, 'Payload do Consultor');
+
+  const details: Array<{ field: string; issue: string }> = [];
+  let consultantEnabled: boolean | undefined;
+  if (record.consultantEnabled !== undefined) {
+    if (typeof record.consultantEnabled !== 'boolean') {
+      details.push({ field: 'consultantEnabled', issue: 'invalid_boolean' });
+    } else {
+      consultantEnabled = record.consultantEnabled;
+    }
+  }
+  if (record.status !== undefined) {
+    if (
+      typeof record.status !== 'string' ||
+      !(AI_CONSULTANT_STATUSES as readonly string[]).includes(record.status)
+    ) {
+      details.push({ field: 'status', issue: 'invalid_enum' });
+    } else {
+      const fromStatus = (record.status as AiConsultantStatus) === 'ACTIVE';
+      if (consultantEnabled !== undefined && consultantEnabled !== fromStatus) {
+        details.push({ field: 'status', issue: 'conflicts_with_consultantEnabled' });
+      }
+      consultantEnabled = fromStatus;
+    }
+  }
+  let proactiveEnabled: boolean | undefined;
+  if (record.proactiveEnabled !== undefined) {
+    if (typeof record.proactiveEnabled !== 'boolean') {
+      details.push({ field: 'proactiveEnabled', issue: 'invalid_boolean' });
+    } else {
+      proactiveEnabled = record.proactiveEnabled;
     }
   }
 
@@ -190,68 +326,66 @@ export function parsePutAdminConsultantRequestBody(body: unknown): PutAdminConsu
     ADVISOR_ADMIN_FIELD_LIMITS.adminPrompt,
     details,
   );
-  const consultantName = parseOptionalNullableBoundedString(
-    record.consultantName,
-    'consultantName',
-    CONSULTANT_NAME_MAX_LENGTH,
-    details,
-  );
-  if (typeof consultantName === 'string' && consultantName.trim().length > 0) {
-    try {
-      assertConsultantName(consultantName);
-    } catch {
-      details.push({ field: 'consultantName', issue: 'invalid_content' });
-    }
-  }
-
-  let tonePreset: AiTonePreset | undefined;
-  if (record.tonePreset !== undefined) {
-    if (typeof record.tonePreset !== 'string' || !isAiTonePreset(record.tonePreset)) {
-      details.push({ field: 'tonePreset', issue: 'invalid_enum' });
-    } else {
-      tonePreset = record.tonePreset;
-    }
-  }
-
-  const tone = parseOptionalNullableBoundedString(
-    record.tone,
-    'tone',
-    ADVISOR_ADMIN_FIELD_LIMITS.tone,
-    details,
-  );
-
-  let emojiPreference: AiEmojiPreference | undefined;
-  if (record.emojiPreference !== undefined) {
-    if (typeof record.emojiPreference !== 'string' || !isAiEmojiPreference(record.emojiPreference)) {
-      details.push({ field: 'emojiPreference', issue: 'invalid_enum' });
-    } else {
-      emojiPreference = record.emojiPreference;
-    }
-  }
-
-  if (
-    tonePreset === 'PERSONALIZADO' &&
-    (tone === undefined || tone === null || (typeof tone === 'string' && tone.trim().length === 0))
-  ) {
-    details.push({ field: 'tone', issue: 'required_for_custom_preset' });
-  }
 
   if (details.length > 0) {
     throw new ValidationError('Dados do Consultor inválidos.', { details });
   }
 
   return {
-    status: record.status as AiConsultantStatus,
-    provider: provider!,
-    model: (record.model as string).trim(),
-    ...(consultantName !== undefined ? { consultantName } : {}),
-    ...(businessSegment !== undefined ? { businessSegment } : {}),
-    ...(businessDescription !== undefined ? { businessDescription } : {}),
-    ...(adminPrompt !== undefined ? { adminPrompt } : {}),
-    ...(tonePreset !== undefined ? { tonePreset } : {}),
-    ...(tone !== undefined ? { tone } : {}),
-    ...(emojiPreference !== undefined ? { emojiPreference } : {}),
+    ...(consultantEnabled !== undefined ? { consultantEnabled } : {}),
+    ...(proactiveEnabled !== undefined ? { proactiveEnabled } : {}),
+    ...(businessSegment !== undefined ? { businessSegment: trimmedOrNull(businessSegment) } : {}),
+    ...(businessDescription !== undefined
+      ? { businessDescription: trimmedOrNull(businessDescription) }
+      : {}),
+    ...(adminPrompt !== undefined ? { adminPrompt: trimmedOrNull(adminPrompt) } : {}),
   };
+}
+
+const VERSIONS_DEFAULT_LIMIT = 20;
+const VERSIONS_MAX_LIMIT = 100;
+
+export function parseConsultantGlobalVersionsQuery(query: unknown): {
+  readonly limit: number;
+  readonly offset: number;
+} {
+  const record =
+    query !== null && typeof query === 'object' && !Array.isArray(query)
+      ? (query as Record<string, unknown>)
+      : {};
+  const details: Array<{ field: string; issue: string }> = [];
+  const parse = (field: 'limit' | 'offset', fallback: number, min: number, max: number): number => {
+    const raw = record[field];
+    if (raw === undefined || raw === '') {
+      return fallback;
+    }
+    const value = typeof raw === 'string' && /^[0-9]{1,6}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isInteger(value) || value < min || value > max) {
+      details.push({ field, issue: 'invalid_integer' });
+      return fallback;
+    }
+    return value;
+  };
+  const limit = parse('limit', VERSIONS_DEFAULT_LIMIT, 1, VERSIONS_MAX_LIMIT);
+  const offset = parse('offset', 0, 0, 100_000);
+  if (details.length > 0) {
+    throw new ValidationError('Parâmetros de consulta inválidos.', { details });
+  }
+  return { limit, offset };
+}
+
+export function parseConsultantGlobalVersionParam(params: unknown): number {
+  const raw =
+    params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? (params as Record<string, unknown>).version
+      : undefined;
+  const version = typeof raw === 'string' && /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(version)) {
+    throw new ValidationError('Versão inválida.', {
+      details: [{ field: 'version', issue: 'invalid_integer' }],
+    });
+  }
+  return version;
 }
 
 export function parseProviderParam(params: unknown): AiProviderId {

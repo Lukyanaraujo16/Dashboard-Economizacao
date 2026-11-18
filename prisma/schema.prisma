@@ -177,6 +177,8 @@ model User {
   aiConversations              AiConversation[]
   aiRuns                       AiRun[]
   aiInsightReads               AiInsightRead[]
+  aiPlatformConsultantSettingsUpdated  AiPlatformConsultantSettings[]        @relation("AiPlatformConsultantSettingsUpdatedBy")
+  aiPlatformConsultantVersionsCreated  AiPlatformConsultantSettingsVersion[] @relation("AiPlatformConsultantSettingsVersionCreatedBy")
 
   @@index([tenantId], map: "idx_users_tenant_id")
   @@map("users")
@@ -973,8 +975,52 @@ model AiPlatformCredential {
   @@map("ai_platform_credentials")
 }
 
-/// Configuração 1:1 do Consultor por tenant. Sem settings = não configurado/desabilitado.
-/// Provider/model efetivos vêm daqui, não de env. Sem API key.
+/// Configuração global única do Consultor (singleton "default"). Herdada por todos os tenants.
+/// Sem dados de tenant. Cada gravação gera uma linha em ai_platform_consultant_settings_versions.
+model AiPlatformConsultantSettings {
+  id              String            @id @default(uuid()) @db.Uuid
+  singletonKey    String            @default("default") @map("singleton_key")
+  version         Int
+  enabled         Boolean
+  provider        AiProvider
+  model           String
+  consultantName  String            @map("consultant_name")
+  tonePreset      AiTonePreset      @map("tone_preset")
+  tone            String?
+  emojiPreference AiEmojiPreference @map("emoji_preference")
+  guidelines      String?           @db.Text
+  updatedById     String?           @map("updated_by") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedBy       User?             @relation("AiPlatformConsultantSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([singletonKey], map: "uq_ai_platform_consultant_settings_singleton")
+  @@map("ai_platform_consultant_settings")
+}
+
+/// Histórico imutável da configuração global. Restaurar cria nova versão (restoredFromVersion).
+model AiPlatformConsultantSettingsVersion {
+  id                  String            @id @default(uuid()) @db.Uuid
+  version             Int               @unique(map: "uq_ai_platform_consultant_settings_versions_version")
+  enabled             Boolean
+  provider            AiProvider
+  model               String
+  consultantName      String            @map("consultant_name")
+  tonePreset          AiTonePreset      @map("tone_preset")
+  tone                String?
+  emojiPreference     AiEmojiPreference @map("emoji_preference")
+  guidelines          String?           @db.Text
+  restoredFromVersion Int?              @map("restored_from_version")
+  createdById         String?           @map("created_by") @db.Uuid
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy           User?             @relation("AiPlatformConsultantSettingsVersionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@map("ai_platform_consultant_settings_versions")
+}
+
+/// Complementos opcionais do Consultor por tenant. Sem linha = herda a configuração global (chat ativo,
+/// proatividade desligada). provider, model, consultantName, tonePreset, tone, emojiPreference e status são colunas legadas
+/// (expand-and-contract): não são lidas pela resolução efetiva; ficam gravadas só para rollback.
 model AiTenantSettings {
   id                  String             @id @default(uuid()) @db.Uuid
   tenantId            String             @unique(map: "uq_ai_tenant_settings_tenant_id") @map("tenant_id") @db.Uuid
@@ -988,6 +1034,10 @@ model AiTenantSettings {
   tone                String?
   emojiPreference     AiEmojiPreference  @default(MODERATE) @map("emoji_preference")
   status              AiConsultantStatus @default(DISABLED)
+  /// false = Consultor desligado nesta empresa. O desligamento global prevalece.
+  consultantEnabled   Boolean            @default(true) @map("consultant_enabled")
+  /// Narração/entrega proativa. Independente do chat; nunca ligada por herança.
+  proactiveEnabled    Boolean            @default(false) @map("proactive_enabled")
   createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
@@ -1014,7 +1064,7 @@ model AiKnowledgeEntry {
 }
 
 /// Documento de conhecimento do tenant (MD/PDF). Bytes no FileStorage privado; não usa /files público.
-/// Ainda NÃO entra no Context Builder nesta fase (F13.8.2A).
+/// Chunks ACTIVE+READY entram no contexto via DOCUMENT_KNOWLEDGE (recuperação lexical, UNTRUSTED).
 model AiKnowledgeDocument {
   id                   String                               @id @default(uuid()) @db.Uuid
   tenantId             String                               @map("tenant_id") @db.Uuid
@@ -1127,6 +1177,8 @@ model AiRun {
   outputTokens   Int?            @map("output_tokens")
   durationMs     Int?            @map("duration_ms")
   errorCode      AiRunErrorCode? @map("error_code")
+  /// Versão da configuração global do Consultor usada nesta execução (null = defaults do código/legado).
+  settingsVersion Int?           @map("settings_version")
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   finishedAt     DateTime?       @map("finished_at") @db.Timestamptz(3)
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)

@@ -19,25 +19,42 @@ import { ADVISOR_KNOWLEDGE_DOCUMENT_MAX_BYTES } from '../domain/advisor-knowledg
 import { createAdvisorKnowledgeRepository } from '../repositories/advisor-knowledge.repository.js';
 import { createAdvisorKnowledgeDocumentRepository } from '../repositories/advisor-knowledge-document.repository.js';
 import { createAdvisorPlatformCredentialRepository } from '../repositories/advisor-platform-credential.repository.js';
-import { createAdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
-import { createProactiveTriggerRepository } from '../repositories/proactive-trigger.repository.js';
+import { createConsultantConfigRepository } from '../repositories/consultant-config.repository.js';
 import { createAdminConsultantProvidersService } from '../services/admin-consultant-providers.service.js';
-import { createProactiveTriggerBootstrap } from '../services/proactive-trigger-bootstrap.service.js';
+import { createEffectiveConsultantConfigResolver } from '../services/effective-consultant-config.service.js';
 import { createResolveProviderApiKey } from './create-advisor-runtime.js';
-import { createAdminConsultantService } from '../services/admin-consultant.service.js';
+import {
+  createAdminConsultantService,
+  type GlobalSettingsChange,
+} from '../services/admin-consultant.service.js';
 import { createAdminConsultantKnowledgeDocumentService } from '../services/admin-consultant-knowledge-document.service.js';
 import {
   parseCreateAdminKnowledgeRequestBody,
   parseKnowledgeEntryIdParam,
   parseProviderParam,
-  parsePutAdminConsultantRequestBody,
+  parseConsultantGlobalVersionParam,
+  parseConsultantGlobalVersionsQuery,
+  parsePutAdminConsultantGlobalBody,
   parsePutAdminProviderCredentialBody,
+  parsePutAdminTenantConsultantBody,
   parseUpdateAdminKnowledgeRequestBody,
 } from './admin-consultant.schemas.js';
 import {
   parseKnowledgeDocumentIdParam,
   parseUpdateAdminKnowledgeDocumentRequestBody,
 } from './admin-consultant-knowledge-document.schemas.js';
+
+/** Metadados de auditoria: versões e antes/depois só de campos curtos (textos longos ficam no histórico). */
+function globalChangeMetadata(change: GlobalSettingsChange): Record<string, unknown> {
+  return {
+    fromVersion: change.fromVersion,
+    toVersion: change.toVersion,
+    restoredFromVersion: change.restoredFromVersion,
+    fields: [...change.changedFields],
+    before: change.before,
+    after: change.after,
+  };
+}
 
 async function readKnowledgeDocumentMultipart(request: {
   parts: () => AsyncIterableIterator<{
@@ -131,18 +148,15 @@ export async function registerAdminConsultantRoutes(app: FastifyInstance): Promi
     envOpenAi: environment.openaiApiKey,
     envAnthropic: environment.anthropicApiKey,
   });
+  const consultantConfig = createConsultantConfigRepository(prisma);
+  // Ativar o Consultor não cria gatilhos proativos (proatividade é controle separado).
   const adminConsultant = createAdminConsultantService({
     tenants,
-    settings: createAdvisorSettingsRepository(prisma),
+    config: consultantConfig,
+    resolver: createEffectiveConsultantConfigResolver({ repository: consultantConfig }),
     knowledge: createAdvisorKnowledgeRepository(prisma),
     nodeEnv: environment.nodeEnv,
     resolveProviderApiKey,
-    bootstrapDefaults: async (tenantId) => {
-      await createProactiveTriggerBootstrap({
-        prisma,
-        triggers: createProactiveTriggerRepository(prisma),
-      }).ensureDefaultPackage(tenantId);
-    },
   });
   const adminProviders = createAdminConsultantProvidersService({
     credentials: createAdvisorPlatformCredentialRepository(prisma),
@@ -205,6 +219,59 @@ export async function registerAdminConsultantRoutes(app: FastifyInstance): Promi
     },
   );
 
+  function requireActorUserId(request: { auth?: { userId: string } | null }): string {
+    const userId = request.auth?.userId;
+    if (!userId) {
+      throw new UnauthenticatedError();
+    }
+    return userId;
+  }
+
+  app.get('/admin/consultant/settings', { preHandler: adminGuard }, async (_request, reply) => {
+    return reply.status(200).send(await adminConsultant.getGlobalSettings());
+  });
+
+  app.put('/admin/consultant/settings', { preHandler: adminGuard }, async (request, reply) => {
+    const body = parsePutAdminConsultantGlobalBody(request.body);
+    const { settings, change } = await adminConsultant.updateGlobalSettings(
+      body,
+      requireActorUserId(request),
+    );
+    await audit(request, {
+      action: AUDIT_ACTIONS.CONSULTANT_GLOBAL_SETTINGS_UPDATED,
+      tenantId: null,
+      targetType: 'consultant_global_settings',
+      targetId: null,
+      metadata: globalChangeMetadata(change),
+    });
+    return reply.status(200).send(settings);
+  });
+
+  app.get('/admin/consultant/settings/versions', { preHandler: adminGuard }, async (request, reply) => {
+    const query = parseConsultantGlobalVersionsQuery(request.query);
+    return reply.status(200).send(await adminConsultant.listGlobalVersions(query));
+  });
+
+  app.post(
+    '/admin/consultant/settings/versions/:version/restore',
+    { preHandler: adminGuard },
+    async (request, reply) => {
+      const version = parseConsultantGlobalVersionParam(request.params);
+      const { settings, change } = await adminConsultant.restoreGlobalVersion(
+        version,
+        requireActorUserId(request),
+      );
+      await audit(request, {
+        action: AUDIT_ACTIONS.CONSULTANT_GLOBAL_SETTINGS_RESTORED,
+        tenantId: null,
+        targetType: 'consultant_global_settings',
+        targetId: null,
+        metadata: globalChangeMetadata(change),
+      });
+      return reply.status(200).send(settings);
+    },
+  );
+
   app.get('/admin/tenants/:tenantId/consultant', { preHandler: adminGuard }, async (request, reply) => {
     const tenantId = parseTenantIdParam(request.params);
     return reply.status(200).send(await adminConsultant.getSettings(tenantId));
@@ -212,16 +279,22 @@ export async function registerAdminConsultantRoutes(app: FastifyInstance): Promi
 
   app.put('/admin/tenants/:tenantId/consultant', { preHandler: adminGuard }, async (request, reply) => {
     const tenantId = parseTenantIdParam(request.params);
-    const body = parsePutAdminConsultantRequestBody(request.body);
-    const saved = await adminConsultant.upsertSettings(tenantId, body);
+    const body = parsePutAdminTenantConsultantBody(request.body);
+    const { settings, change } = await adminConsultant.updateTenantSettings(tenantId, body);
     await audit(request, {
       action: AUDIT_ACTIONS.CONSULTANT_SETTINGS_UPDATED,
       tenantId,
       targetType: 'consultant_settings',
       targetId: tenantId,
-      metadata: fieldNamesMetadata(body),
+      metadata: {
+        ...fieldNamesMetadata(body),
+        consultantEnabledBefore: change.before.consultantEnabled,
+        consultantEnabledAfter: change.after.consultantEnabled,
+        proactiveEnabledBefore: change.before.proactiveEnabled,
+        proactiveEnabledAfter: change.after.proactiveEnabled,
+      },
     });
-    return reply.status(200).send(saved);
+    return reply.status(200).send(settings);
   });
 
   app.get(

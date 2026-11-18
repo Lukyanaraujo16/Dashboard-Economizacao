@@ -14,6 +14,8 @@ type TestDatabaseCleaner = {
   readonly aiKnowledgeDocument: { deleteMany: () => Promise<unknown> };
   readonly aiKnowledgeEntry: { deleteMany: () => Promise<unknown> };
   readonly aiTenantSettings: { deleteMany: () => Promise<unknown> };
+  readonly aiPlatformConsultantSettings: { deleteMany: () => Promise<unknown> };
+  readonly aiPlatformConsultantSettingsVersion: { deleteMany: () => Promise<unknown> };
   readonly aiPlatformCredential: { deleteMany: () => Promise<unknown> };
   readonly integrationSyncCursor: { deleteMany: () => Promise<unknown> };
   readonly syncRun: { deleteMany: () => Promise<unknown> };
@@ -118,6 +120,9 @@ export async function cleanTestDatabase(
   await prisma.aiKnowledgeDocument.deleteMany();
   await prisma.aiKnowledgeEntry.deleteMany();
   await prisma.aiTenantSettings.deleteMany();
+  // Global do Consultor volta aos defaults do código (iguais à versão 1 aprovada).
+  await prisma.aiPlatformConsultantSettings.deleteMany();
+  await prisma.aiPlatformConsultantSettingsVersion.deleteMany();
   await prisma.aiPlatformCredential.deleteMany();
   await prisma.integrationSyncCursor.deleteMany();
   await prisma.syncRun.deleteMany();

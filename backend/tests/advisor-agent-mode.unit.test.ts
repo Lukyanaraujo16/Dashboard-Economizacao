@@ -16,11 +16,8 @@ import {
 } from '../src/modules/advisor/domain/advisor-dashboard-tools.js';
 import { buildAdvisorAgentInstructions } from '../src/modules/advisor/domain/advisor-agent-instructions.js';
 import { AI_PROVIDER_MODEL_CATALOG } from '../src/modules/advisor/domain/ai-provider-models.js';
-import type {
-  AiMessageRecord,
-  AiRunRecord,
-  AiTenantSettingsRecord,
-} from '../src/modules/advisor/domain/types.js';
+import type { ConsultantSettingsView } from '../src/modules/advisor/domain/effective-consultant-config.js';
+import type { AiMessageRecord, AiRunRecord } from '../src/modules/advisor/domain/types.js';
 import { createAllowAllConsultantRateLimiter } from '../src/modules/advisor/services/consultant-rate-limiter.js';
 import {
   buildAdvisorAgentBlocks,
@@ -103,13 +100,17 @@ function scriptedProvider(steps: Array<(input: GenerationInput) => GenerationOut
 
 const usage = { inputTokens: 10, outputTokens: 5 };
 
-function createHarness(provider: IaProvider, seenTenants: string[]) {
+function createHarness(
+  provider: IaProvider,
+  seenTenants: string[],
+  settingsOverrides: Partial<ConsultantSettingsView> = {},
+) {
   const messages: AiMessageRecord[] = [];
   // Trilha em memória: guarda o scopeSummary por resposta, como ai_analytical_results.
   const scopes = new Map<string, string>();
   const runs: AiRunRecord[] = [];
   let seq = 0;
-  const settings: AiTenantSettingsRecord = {
+  const settings: ConsultantSettingsView & { id: string } = {
     id: 'set-a',
     tenantId: 'tenant-a',
     provider: 'OPENAI',
@@ -122,8 +123,7 @@ function createHarness(provider: IaProvider, seenTenants: string[]) {
     tone: null,
     emojiPreference: 'MODERATE',
     status: 'ACTIVE',
-    createdAt: NOW,
-    updatedAt: NOW,
+    ...settingsOverrides,
   };
   const send = createSendAdvisorMessage({
     settings: { findSettingsByTenant: async (tenantId) => (tenantId === 'tenant-a' ? settings : null) },
@@ -203,7 +203,7 @@ function createHarness(provider: IaProvider, seenTenants: string[]) {
       findScopeSummariesByConversation: async () => scopes,
     },
   });
-  return { send, messages, scopes };
+  return { send, messages, scopes, runs };
 }
 
 const ask = (question: string) => ({
@@ -618,5 +618,36 @@ describe('"este mês" com a Dashboard aberta em outro mês', () => {
     expect(instructions).toContain('"Este mês"');
     expect(instructions).toContain('= mês corrente (2026-11), mesmo que a Dashboard esteja aberta em outro mês');
     expect(instructions).toMatch(/nunca no formato 2026-11/);
+  });
+});
+
+describe('modo agente — identidade global do Consultor', () => {
+  it('instruções usam o nome global (Alfred) e a execução grava a versão da configuração', async () => {
+    const { provider, inputs } = scriptedProvider([() => ({ text: 'Olá! Sou o Alfred.', usage })]);
+    const { send, runs } = createHarness(provider, [], {
+      consultantName: 'Alfred',
+      companyName: 'Clinica Life',
+      settingsVersion: 7,
+    });
+    await send.execute(ask('quem é você?'));
+    const platform = inputs[0]!.blocks.find((block) => block.type === 'PLATFORM_INSTRUCTIONS')!;
+    expect(platform.content).toContain('Você é Alfred, o Consultor Financeiro da Dashboard Economização');
+    expect(platform.content).toContain('não repita a apresentação em toda resposta');
+    expect(platform.content).toContain('companyName');
+    // Regras oficiais continuam no mesmo bloco de autoridade máxima.
+    expect(platform.content).toContain('Resultado de caixa (cashResult) = entradas − saídas realizadas. NÃO é lucro');
+    expect(platform.content).not.toContain('Clinica Life');
+    expect(runs[0]).toMatchObject({ settingsVersion: 7 });
+  });
+
+  it('sem nome configurado usa a frase original, sem nome inventado', () => {
+    const text = buildAdvisorAgentInstructions({
+      todayKey: '2026-11-17',
+      currentMonthKey: '2026-11',
+      selectedMonthKey: '2026-11',
+      consultantName: '   ',
+    });
+    expect(text.startsWith('Você é o Consultor Financeiro da Dashboard Economização')).toBe(true);
+    expect(text).not.toContain('Seu nome é');
   });
 });

@@ -197,7 +197,6 @@ import type {
   AiRunErrorCode,
   AiRunRecord,
   AiRunStatus,
-  AiTenantSettingsRecord,
 } from '../domain/types.js';
 import {
   COST_CENTER_MOVEMENTS_WINDOW_FACT_KIND,
@@ -209,6 +208,7 @@ import { buildAdvisorAgentInstructions } from '../domain/advisor-agent-instructi
 import { civilTodayInSaoPaulo } from '../../analytics/domain/analytical-timezone.js';
 import { civilMonthKey, formatCivilDateKey } from '../../analytics/domain/civil-calendar.js';
 import {
+  ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS,
   buildAdvisorAgentBlocks,
   buildAdvisorAgentConversation,
   runAdvisorAgentLoop,
@@ -218,7 +218,10 @@ import { assertAdvisorTenantId } from '../repositories/assert-tenant-id.js';
 import type { AdvisorConversationRepository } from '../repositories/advisor-conversation.repository.js';
 import type { AdvisorAnalyticalResultRepository } from '../repositories/advisor-analytical-result.repository.js';
 import type { AdvisorRunRepository } from '../repositories/advisor-run.repository.js';
-import type { AdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
+import type {
+  ConsultantSettingsSource,
+  ConsultantSettingsView,
+} from '../domain/effective-consultant-config.js';
 import type { AdvisorContextBuilder } from './build-advisor-context.js';
 
 const CONSULTANT_REPLY_MAX_CHARS = 20_000;
@@ -254,7 +257,8 @@ export class AdvisorExecutionError extends AdvisorDomainError {
 }
 
 export type SendAdvisorMessageDependencies = {
-  readonly settings: Pick<AdvisorSettingsRepository, 'findSettingsByTenant'>;
+  /** Configuração efetiva (global + tenant). Ver createEffectiveConsultantConfigResolver. */
+  readonly settings: ConsultantSettingsSource;
   readonly conversations: Pick<
     AdvisorConversationRepository,
     | 'findConversation'
@@ -401,6 +405,8 @@ export function createSendAdvisorMessage(deps: SendAdvisorMessageDependencies) {
           now: input.now,
           provider: ready.provider,
           model,
+          consultantName: ready.consultantName,
+          settingsVersion: ready.settingsVersion ?? null,
           recordTrail,
         });
       }
@@ -1801,6 +1807,7 @@ export function createSendAdvisorMessage(deps: SendAdvisorMessageDependencies) {
         provider: ready.provider,
         model,
         status: 'STARTED',
+        settingsVersion: ready.settingsVersion ?? null,
       });
 
       const preloadTrace = drilldown === null ? null : traceFromToolResult(drilldown, 1);
@@ -1947,12 +1954,21 @@ async function answerWithAdvisorAgent(input: {
   readonly now?: Date;
   readonly provider: GenerationInput['provider'];
   readonly model: string;
+  readonly consultantName: string | null;
+  readonly settingsVersion: number | null;
   readonly recordTrail: RecordAdvisorTrail;
 }): Promise<SendAdvisorMessageResult> {
   const { deps, tenantId, userMessage } = input;
   const now = input.now ?? new Date();
   const today = civilTodayInSaoPaulo(now);
   const currentMonthKey = civilMonthKey(today);
+  const agentInstructions = (selectedMonthKey: string) =>
+    buildAdvisorAgentInstructions({
+      todayKey: formatCivilDateKey(today),
+      currentMonthKey,
+      selectedMonthKey,
+      consultantName: input.consultantName ?? undefined,
+    });
 
   const [built, messages, scopeByConsultantMessageId] = await Promise.all([
     deps.context.build({
@@ -1962,6 +1978,8 @@ async function answerWithAdvisorAgent(input: {
       question: input.question,
       monthKey: input.monthKey,
       now: input.now,
+      platformInstructions: ({ monthKey }) => agentInstructions(monthKey),
+      omitBlocks: ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS,
     }),
     deps.conversations.listMessages(tenantId, input.conversationId),
     deps.analyticalResults?.findScopeSummariesByConversation?.(tenantId, input.conversationId) ??
@@ -1983,15 +2001,9 @@ async function answerWithAdvisorAgent(input: {
             .map((turn) => turn.content),
         })
       : built;
-  const blocks = buildAdvisorAgentBlocks(
-    withDocuments.blocks,
-    buildAdvisorAgentInstructions({
-      todayKey: formatCivilDateKey(today),
-      currentMonthKey,
-      selectedMonthKey: built.monthKey,
-    }),
-    { keepMonthFacts: built.monthKey === currentMonthKey },
-  );
+  const blocks = buildAdvisorAgentBlocks(withDocuments.blocks, agentInstructions(built.monthKey), {
+    keepMonthFacts: built.monthKey === currentMonthKey,
+  });
 
   let run = await deps.runs.createRun(tenantId, {
     userId: input.userId,
@@ -2000,6 +2012,7 @@ async function answerWithAdvisorAgent(input: {
     provider: input.provider,
     model: input.model,
     status: 'STARTED',
+    settingsVersion: input.settingsVersion,
   });
   const startedAt = Date.now();
   let traces: AnalyticalToolTraceDraft[] = [];
@@ -2097,9 +2110,9 @@ async function answerWithAdvisorAgent(input: {
 }
 
 function requireActiveSettings(
-  settings: AiTenantSettingsRecord | null,
+  settings: ConsultantSettingsView | null,
   tenantId: string,
-): AiTenantSettingsRecord {
+): ConsultantSettingsView {
   if (settings === null || settings.tenantId !== tenantId) {
     throw new AdvisorDomainError(
       'CONSULTANT_NOT_CONFIGURED',
@@ -2178,7 +2191,7 @@ async function persistBlockedRun(
     readonly tenantId: string;
     readonly userId: string;
     readonly conversationId: string;
-    readonly provider: AiTenantSettingsRecord['provider'];
+    readonly provider: ConsultantSettingsView['provider'];
     readonly model: string;
     readonly status: Extract<AiRunStatus, 'LIMIT_BLOCKED' | 'FAILED'>;
     readonly errorCode: AiRunErrorCode;

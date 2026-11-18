@@ -21,18 +21,58 @@ export type PublicAiTonePreset =
 
 export type PublicAiEmojiPreference = 'NONE' | 'MODERATE' | 'FREE';
 
+/** Configuração global do Consultor (identidade, modelo, tom). Herdada por todas as empresas. */
+export type PublicAdminConsultantGlobalSettings = {
+  /** null = ainda nos defaults do código (nenhuma versão persistida). */
+  readonly version: number | null;
+  readonly enabled: boolean;
+  readonly provider: PublicAiProviderId;
+  readonly model: string;
+  readonly consultantName: string;
+  readonly tonePreset: PublicAiTonePreset;
+  readonly tone: string | null;
+  readonly emojiPreference: PublicAiEmojiPreference;
+  readonly guidelines: string | null;
+  readonly updatedAt: string | null;
+};
+
+export type PublicAdminConsultantGlobalVersion = Omit<
+  PublicAdminConsultantGlobalSettings,
+  'version' | 'updatedAt'
+> & {
+  readonly version: number;
+  readonly restoredFromVersion: number | null;
+  readonly createdAt: string;
+  readonly createdByName: string | null;
+};
+
+/**
+ * Consultor de uma empresa: valores efetivos herdados (somente leitura) + complementos editáveis.
+ * Campos planos provider, model, consultantName, tonePreset, tone, emojiPreference e configured mantidos para
+ * clientes antigos (leitura); são sempre os valores globais efetivos.
+ */
 export type PublicAdminConsultantSettings = {
   readonly configured: boolean;
-  readonly status: 'ACTIVE' | 'DISABLED' | 'NOT_CONFIGURED';
-  readonly provider: PublicAiProviderId | null;
-  readonly model: string | null;
-  readonly consultantName: string | null;
+  readonly status: 'ACTIVE' | 'DISABLED';
+  readonly disabledReason: 'GLOBAL' | 'TENANT' | null;
+  readonly companyName: string | null;
+  /** Interruptores gravados pela empresa (o que o admin escolheu). */
+  readonly consultantEnabled: boolean;
+  readonly proactiveEnabled: boolean;
+  /** Proatividade efetiva: escolha da empresa E Consultor ativo (empresa e global). */
+  readonly proactiveEffective: boolean;
+  readonly hasTenantComplements: boolean;
+  readonly settingsVersion: number | null;
+  readonly provider: PublicAiProviderId;
+  readonly model: string;
+  readonly consultantName: string;
   readonly businessSegment: string | null;
   readonly businessDescription: string | null;
   readonly adminPrompt: string | null;
-  readonly tonePreset: PublicAiTonePreset | null;
+  readonly tonePreset: PublicAiTonePreset;
   readonly tone: string | null;
-  readonly emojiPreference: PublicAiEmojiPreference | null;
+  readonly emojiPreference: PublicAiEmojiPreference;
+  readonly globalEnabled: boolean;
   readonly updatedAt: string | null;
 };
 
@@ -128,6 +168,7 @@ export const ADVISOR_ADMIN_FIELD_LIMITS = {
   businessSegment: 120,
   businessDescription: 2_000,
   adminPrompt: 4_000,
+  globalGuidelines: 4_000,
   tone: 500,
   knowledgeTitle: 200,
   knowledgeContent: 8_000,

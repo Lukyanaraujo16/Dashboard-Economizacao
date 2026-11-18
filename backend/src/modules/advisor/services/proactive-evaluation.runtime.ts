@@ -11,7 +11,8 @@ import { createPartyReadRepository } from '../../finance/repositories/party-read
 import { createReceivableReadRepository } from '../../finance/repositories/receivable-read.repository.js';
 import { createAdvisorPlatformCredentialRepository } from '../repositories/advisor-platform-credential.repository.js';
 import { createAdvisorRunRepository } from '../repositories/advisor-run.repository.js';
-import { createAdvisorSettingsRepository } from '../repositories/advisor-settings.repository.js';
+import { createConsultantConfigRepository } from '../repositories/consultant-config.repository.js';
+import { createEffectiveConsultantConfigResolver } from './effective-consultant-config.service.js';
 import { createProactiveInsightRepository } from '../repositories/proactive-insight.repository.js';
 import { createProactiveTriggerRepository } from '../repositories/proactive-trigger.repository.js';
 import {
@@ -56,9 +57,12 @@ export function createProactiveEvaluationRuntime(prisma: PrismaClient, environme
     envOpenAi: environment.openaiApiKey,
     envAnthropic: environment.anthropicApiKey,
   });
+  const consultantConfig = createEffectiveConsultantConfigResolver({
+    repository: createConsultantConfigRepository(prisma),
+  });
   const narration = createProactiveNarrationService({
     insights,
-    settings: createAdvisorSettingsRepository(prisma),
+    settings: consultantConfig,
     runs: createAdvisorRunRepository(prisma),
     providers: createAdvisorIaProviderRegistry(environment, resolveProviderApiKey),
     resolveProviderApiKey,
@@ -68,5 +72,7 @@ export function createProactiveEvaluationRuntime(prisma: PrismaClient, environme
     engine,
     insights,
     narrate: narration.narrate,
+    isProactiveEnabled: async (tenantId: string) =>
+      (await consultantConfig.resolve(tenantId))?.proactiveEnabled === true,
   };
 }
