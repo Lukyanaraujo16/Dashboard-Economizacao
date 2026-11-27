@@ -3,10 +3,7 @@ import { civilTodayInSaoPaulo } from '../../analytics/domain/analytical-timezone
 import { civilMonthKey, isValidMonthKey, shiftCivilMonthKey } from '../../analytics/domain/civil-calendar.js';
 import type { OfficialBankBalanceBase } from '../../analytics/domain/projected-bank-balance.js';
 import { monthlyBilling, monthlyExpenses } from '../../analytics/domain/monthly-cash-flow.js';
-import type {
-  MonthlyCashFlow,
-  MonthlyCashFlowRealizedCategoryComposition,
-} from '../../analytics/domain/types.js';
+import type { MonthlyCashFlow } from '../../analytics/domain/types.js';
 import type { AnalyticsService } from '../../analytics/services/analytics.service.js';
 import type { MonthlyCashFlowService } from '../../analytics/services/monthly-cash-flow.service.js';
 import type { CostCenterReadRepository } from '../../finance/repositories/cost-center-read.repository.js';
@@ -41,7 +38,6 @@ const INDICATOR_WINDOWS = [3, 6, 12] as const;
 const RANKING_METRICS_SCHEMA = ['billing', 'expenses'] as const;
 
 export const AGENT_SERIES_MAX_MONTHS = 24;
-const CATEGORY_TOP_N = 8;
 
 const MONTH_KEY_SCHEMA = {
   type: 'string',
@@ -53,7 +49,7 @@ export const AGENT_EXTRA_TOOLS: readonly AdvisorAnalyticalToolDefinition[] = [
   {
     name: AGENT_MONTH_SUMMARY_TOOL_NAME,
     description:
-      'Resumo oficial de UM mês da empresa inteira: faturamento, despesas, entradas/saídas realizadas, resultado de caixa, previsto a receber/pagar no prazo, vencidos do mês, cards "A receber" e "Contas a pagar" do mês (monthPendingReceivables/monthPendingPayables) e principais categorias realizadas. Funciona para meses passados, atual e futuros (futuro = projeção pelos títulos em aberto).',
+      'Resumo oficial de UM mês da empresa inteira: faturamento, despesas, entradas/saídas realizadas, resultado de caixa, previsto a receber/pagar no prazo, vencidos do mês, cards "A receber" e "Contas a pagar" do mês (monthPendingReceivables/monthPendingPayables). "Custos/gastos/despesas" = campo expenses (card Despesas), nunca realizedOutflows. Para categorias use dashboard_month_expenses_by_category. Funciona para meses passados, atual e futuros (futuro = projeção pelos títulos em aberto).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -145,20 +141,8 @@ function amount(value: Prisma.Decimal | null | undefined): string | null {
   return value == null ? null : value.toString();
 }
 
-function topCategories(
-  composition: MonthlyCashFlowRealizedCategoryComposition | null,
-): { readonly name: string; readonly amount: string | null; readonly share: string | null }[] | null {
-  if (composition === null) {
-    return null;
-  }
-  return [...composition.items]
-    .sort((left, right) => right.amount.comparedTo(left.amount))
-    .slice(0, CATEGORY_TOP_N)
-    .map((item) => ({ name: item.name, amount: amount(item.amount), share: amount(item.percentage) }));
-}
-
 /** Projeção compacta das peças oficiais do mês. null = indisponível (nunca zero). */
-export function summarizeAgentMonth(flow: MonthlyCashFlow, withCategories: boolean) {
+export function summarizeAgentMonth(flow: MonthlyCashFlow) {
   return {
     monthKey: flow.monthKey,
     billing: amount(monthlyBilling(flow)),
@@ -174,12 +158,6 @@ export function summarizeAgentMonth(flow: MonthlyCashFlow, withCategories: boole
     // Cards "A receber"/"Contas a pagar" da Home: pendências com vencimento no mês (vencidos do mês + hoje + a vencer).
     monthPendingReceivables: amount(flow.stock.receivables.open),
     monthPendingPayables: amount(flow.stock.payables.open),
-    ...(withCategories
-      ? {
-          topRealizedInflowCategories: topCategories(flow.realizedByCategory.inflows),
-          topRealizedOutflowCategories: topCategories(flow.realizedByCategory.outflows),
-        }
-      : {}),
   };
 }
 
@@ -378,7 +356,7 @@ export function createAdvisorAgentToolExecutor(input: {
         if (call.name === AGENT_MONTH_SUMMARY_TOOL_NAME) {
           const monthKey = readMonthKey(args.monthKey, 'monthKey');
           const flow = await deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now: request.now });
-          payload = { status: 'OK', ...summarizeAgentMonth(flow, true) };
+          payload = { status: 'OK', ...summarizeAgentMonth(flow) };
         } else if (call.name === AGENT_MONTH_SERIES_TOOL_NAME) {
           const endMonthKey = readMonthKey(args.endMonthKey, 'endMonthKey');
           const months = readMonths(args.months, null);
@@ -388,7 +366,7 @@ export function createAdvisorAgentToolExecutor(input: {
           const flows = await Promise.all(
             keys.map((monthKey) => deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now: request.now })),
           );
-          payload = { status: 'OK', months: flows.map((flow) => summarizeAgentMonth(flow, false)) };
+          payload = { status: 'OK', months: flows.map((flow) => summarizeAgentMonth(flow)) };
           cardinality = flows.length;
         } else if (call.name === AGENT_CURRENT_POSITION_TOOL_NAME) {
           const snapshot = await deps.analytics.getFinancialStockSnapshot({ tenantId, now: request.now });

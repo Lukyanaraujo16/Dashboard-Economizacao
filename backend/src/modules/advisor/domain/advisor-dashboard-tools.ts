@@ -117,7 +117,7 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
   {
     name: 'dashboard_monthly_cash_flow',
     description:
-      'Cards do mês da Home (Faturamento, A receber, Despesas, Contas a pagar): realizado (recebido/pago), previsto no prazo (a receber/a pagar), vencidos, composição por categoria (com categoryKey) e série diária. Faturamento = recebido + a receber no prazo; Despesas = pago + a pagar no prazo.',
+      'Cards do mês da Home (Faturamento, A receber, Despesas, Contas a pagar): realizado (recebido/pago), previsto no prazo (a receber/a pagar), vencidos, composição por categoria SÓ do já pago/recebido (com categoryKey, para drill-down) e série diária. Custos por categoria = dashboard_month_expenses_by_category. Faturamento = recebido + a receber no prazo; Despesas = pago + a pagar no prazo.',
     params: ['month', ...FILTERS],
     run: (f, a, q) =>
       f.getMonthlyCashFlow(a, parseDashboardMonth(q), parseDashboardCostCenterQuery(q), parseDashboardCategoryQuery(q)),
@@ -330,15 +330,17 @@ export function summarizeMonthExpensesByCategory(
   return {
     status: 'OK',
     monthKey: flow.monthKey,
+    // Total e categorias que o usuário chama de "custos/despesas" vêm primeiro.
     monthlyExpenses: flow.monthlyExpenses,
-    paid: {
-      total: flow.realized.outflows,
-      available: flow.realizedByCategory.outflows !== null,
-      byCategory: sortedTotals(paid),
-    },
-    toPay: { total: payables.available ? payables.total : null, byCategory: sortedTotals(toPay) },
     byCategory: sortedTotals(combined),
-    note: 'monthlyExpenses é o card Despesas do mês. Categorias como aplicação financeira, empréstimo ou transferência podem não ser custo operacional.',
+    detail: {
+      alreadyPaid: flow.realized.outflows,
+      alreadyPaidByCategory: sortedTotals(paid),
+      paidCategoriesAvailable: flow.realizedByCategory.outflows !== null,
+      stillToPayThisMonth: payables.available ? payables.total : null,
+      stillToPayByCategory: sortedTotals(toPay),
+    },
+    note: 'Use monthlyExpenses (card Despesas) e byCategory como "custos/despesas do mês"; percentuais sobre monthlyExpenses. detail separa o já pago do que ainda vence no mês. Categorias como aplicação financeira, empréstimo ou transferência podem não ser custo operacional.',
   };
 }
 

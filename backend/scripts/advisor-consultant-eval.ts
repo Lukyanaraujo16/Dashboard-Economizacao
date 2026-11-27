@@ -79,6 +79,22 @@ const SCENARIOS: readonly Scenario[] = [
     ],
   },
   {
+    name: 'Oferta por unidade + "quero" traz a unidade, não repete',
+    turns: [
+      { user: 'Quais empresas têm maior custo?', checks: [...DATA, hasNumbers] },
+      { user: 'Me mostra os custos da menor por categoria.', checks: [...DATA, hasNumbers, noReoffer] },
+      { user: 'quero', checks: [clean, noReoffer] },
+    ],
+  },
+  {
+    name: '"Detalhado" desce um nível e "não detalhou" não repete',
+    turns: [
+      { user: 'Quais empresas têm maior custo?', checks: [...DATA, hasNumbers] },
+      { user: 'Você consegue me entregar detalhado os custos de cada uma?', checks: [...DATA, hasNumbers, noReoffer] },
+      { user: 'Você não detalhou.', checks: [clean, noReoffer] },
+    ],
+  },
+  {
     name: 'Maior custo por empresa = despesas, não faturamento',
     turns: [
       {

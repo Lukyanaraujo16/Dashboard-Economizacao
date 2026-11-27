@@ -1017,7 +1017,7 @@ describe('ADR-052 — contexto do modo agente chega completo ao provider', () =>
       'ADMIN_CONTEXT',
       'TENANT_KNOWLEDGE',
       'DOCUMENT_KNOWLEDGE',
-      'FINANCIAL_FACTS',
+      // FINANCIAL_FACTS fica fora do modo agente (ADR-053): todo número vem de tool.
       'PRESENTED_INSIGHT_FACTS',
       'USER_QUESTION',
     ]);
@@ -1066,7 +1066,7 @@ describe('ADR-052 — contexto do modo agente chega completo ao provider', () =>
     expect(turns[0]!.content.startsWith('turno 10')).toBe(true);
   });
 
-  it('acima do orçamento: corta primeiro documento/conhecimento, preserva perfil/fatos e registra o corte', async () => {
+  it('acima do orçamento: corta primeiro documento/conhecimento, preserva perfil e registra o corte', async () => {
     const hugeKnowledge = [
       knowledgeEntry({ id: 'k-big', title: 'Manual', content: 'conhecimento '.repeat(2_000), status: 'ACTIVE' }),
     ];
@@ -1080,7 +1080,7 @@ describe('ADR-052 — contexto do modo agente chega completo ao provider', () =>
     const byType = (type: string) => blocks.find((item) => item.type === type)?.content ?? '';
     expect(byType('TENANT_PROFILE')).toContain('companyName: Clinica Life');
     expect(byType('ADMIN_CONTEXT')).toContain('Prompt admin da clínica A');
-    expect(byType('FINANCIAL_FACTS').length).toBeGreaterThan(0);
+    expect(byType('FINANCIAL_FACTS')).toBe('');
     expect(byType('PLATFORM_INSTRUCTIONS')).toContain('Você é Alfred');
     // Corte nunca é silencioso para o modelo: bloco reduzido ou esvaziado leva [TRUNCATED].
     expect(byType('DOCUMENT_KNOWLEDGE')).toContain('[TRUNCATED]');

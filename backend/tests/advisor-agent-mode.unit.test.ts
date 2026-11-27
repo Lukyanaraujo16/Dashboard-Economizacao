@@ -29,6 +29,11 @@ import {
   buildAdvisorAgentBlocks,
   ADVISOR_AGENT_EMPTY_ANSWER,
   ADVISOR_AGENT_MAX_TOOL_ROUNDS,
+  ADVISOR_AGENT_REPETITION_NUDGE,
+  buildAdvisorAgentAcceptedOfferBlock,
+  extractAdvisorAgentOffer,
+  isAdvisorAgentConfirmation,
+  isAdvisorAgentRepetition,
   runAdvisorAgentLoop,
 } from '../src/modules/advisor/services/run-advisor-agent.js';
 import { createSendAdvisorMessage } from '../src/modules/advisor/services/send-advisor-message.js';
@@ -615,14 +620,10 @@ describe('"este mês" com a Dashboard aberta em outro mês', () => {
     selectedMonthKey: '2027-01',
   });
 
-  it('não leva UI_CONTEXT nem fatos do mês da tela quando ele não é o mês corrente', () => {
-    const types = buildAdvisorAgentBlocks([...blocks], instructions, { keepMonthFacts: false }).map((b) => b.type);
-    expect(types).toEqual(['PLATFORM_INSTRUCTIONS', 'USER_QUESTION']);
-  });
-
-  it('mantém os fatos do mês quando a tela está no mês corrente', () => {
+  it('não leva UI_CONTEXT nem FINANCIAL_FACTS pré-carregado: todo número vem de tool', () => {
     const types = buildAdvisorAgentBlocks([...blocks], instructions).map((b) => b.type);
-    expect(types).toEqual(['PLATFORM_INSTRUCTIONS', 'FINANCIAL_FACTS', 'USER_QUESTION']);
+    expect(types).toEqual(['PLATFORM_INSTRUCTIONS', 'USER_QUESTION']);
+    expect(instructions).not.toMatch(/dos FINANCIAL_FACTS/);
   });
 
   it('instruções resolvem "este mês" pelo mês corrente e pedem mês por extenso', () => {
@@ -952,8 +953,10 @@ describe('consultor — despesas do mês por categoria (fecha com o card Despesa
       { name: 'Mais de uma categoria', amount: '30000' },
       { name: 'Sem categoria', amount: '6806.3' },
     ]);
-    expect(body.paid.total).toBe('114655.62');
-    expect(body.toPay.total).toBe('86806.30');
+    expect(body.detail.alreadyPaid).toBe('114655.62');
+    expect(body.detail.stillToPayThisMonth).toBe('86806.30');
+    // total e categorias combinadas vêm antes do detalhe pago/a pagar
+    expect(Object.keys(body).slice(0, 4)).toEqual(['status', 'monthKey', 'monthlyExpenses', 'byCategory']);
   });
 
   it('composição do estoque total avisa que não é a despesa do mês', () => {
@@ -983,5 +986,149 @@ describe('consultor — linguagem leiga e mês corrente', () => {
       'Claro, olhando a média de 3–6 meses',
     );
     expect(normalizeAdvisorAgentMarkdown('Resumo do mês —\nok')).toBe('Resumo do mês\nok');
+  });
+});
+
+describe('consultor — não repete a resposta anterior', () => {
+  const ranking =
+    'As unidades com maior custo em novembro/2026 são:\n- Clínica Life Laranjeiras: R$ 140.573,91\n- Clínica Life Jacaraípe: R$ 60.888,01\nLeitura rápida: Laranjeiras concentra o maior peso de despesas.';
+  const reworded =
+    'Sim. Em novembro/2026, os custos das unidades ficaram assim:\n- Clínica Life Laranjeiras: R$ 140.573,91\n- Clínica Life Jacaraípe: R$ 60.888,01\nLeitura rápida: Laranjeiras concentra 69,8% das despesas.';
+  const detailed =
+    'Laranjeiras: Salário R$ 42.630,30, Aluguel R$ 3.300,89. Jacaraípe: Salário R$ 37.697,53, ISS R$ 2.100,00.';
+
+  it('detecta o mesmo ranking com outras palavras; detalhe novo ou conversa sem valores não é repetição', () => {
+    expect(isAdvisorAgentRepetition(reworded, ranking)).toBe(true);
+    expect(isAdvisorAgentRepetition(ranking, ranking)).toBe(true);
+    expect(isAdvisorAgentRepetition(detailed, ranking)).toBe(false);
+    expect(isAdvisorAgentRepetition('Perfeito, qualquer coisa é só chamar.', 'Combinado! Até mais.')).toBe(false);
+    expect(isAdvisorAgentRepetition(ranking, null)).toBe(false);
+  });
+
+  it('repetição recebe aviso e uma nova tentativa; a segunda resposta vale', async () => {
+    const { provider, inputs } = scriptedProvider([
+      () => ({ text: reworded, usage }),
+      () => ({ text: detailed, usage }),
+    ]);
+    const result = await runAdvisorAgentLoop({
+      tenantId: 'tenant-a',
+      provider: 'OPENAI',
+      model: 'm',
+      blocks: [],
+      conversation: [
+        { role: 'user', content: 'quais empresas tem maior custo?' },
+        { role: 'assistant', content: ranking },
+        { role: 'user', content: 'você não detalhou' },
+      ],
+      resolvedMonthKey: '2026-11',
+      now: NOW,
+      tools: { tools: [], execute: async () => ({ id: '', name: '', ok: false, content: '' }) },
+      generate: (p) => provider.generate(p),
+    });
+    expect(result.text).toBe(detailed);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]!.blocks.some((b) => b.content === ADVISOR_AGENT_REPETITION_NUDGE)).toBe(false);
+    expect(inputs[1]!.blocks.at(-1)).toEqual({
+      type: 'PLATFORM_INSTRUCTIONS',
+      content: ADVISOR_AGENT_REPETITION_NUDGE,
+      trustLevel: 'PLATFORM',
+    });
+  });
+
+  it('só uma nova tentativa: se repetir de novo, entrega', async () => {
+    const { provider, inputs } = scriptedProvider([
+      () => ({ text: reworded, usage }),
+      () => ({ text: reworded, usage }),
+    ]);
+    const result = await runAdvisorAgentLoop({
+      tenantId: 'tenant-a',
+      provider: 'OPENAI',
+      model: 'm',
+      blocks: [],
+      conversation: [{ role: 'assistant', content: ranking }, { role: 'user', content: 'detalha' }],
+      resolvedMonthKey: '2026-11',
+      now: NOW,
+      tools: { tools: [], execute: async () => ({ id: '', name: '', ok: false, content: '' }) },
+      generate: (p) => provider.generate(p),
+    });
+    expect(result.text).toBe(reworded);
+    expect(inputs).toHaveLength(2);
+  });
+
+  it('instruções: detalhar desce um nível, nunca repete, herda a unidade', () => {
+    const text = buildAdvisorAgentInstructions({
+      todayKey: '2026-11-27',
+      currentMonthKey: '2026-11',
+      selectedMonthKey: '2026-11',
+    });
+    expect(text).toMatch(/desça UM nível em relação à sua resposta anterior/);
+    expect(text).toMatch(/NUNCA repita uma resposta sua anterior com outras palavras/);
+    expect(text).toMatch(/traga as categorias de CADA unidade/);
+    expect(text).toMatch(/nunca ofereça algo que o usuário acabou de pedir/);
+  });
+});
+
+describe('consultor — cenário do vídeo: "quero" / "me mostre" depois de uma oferta', () => {
+  const laranjeiras = [
+    'É da **Clínica Life Laranjeiras**.',
+    'Neste mês, Laranjeiras faturou **R$ 145.295,91**, enquanto Jacaraípe faturou **R$ 73.591,94**. Então, o número que eu te passei antes sobre o maior custo era de **Laranjeiras**.',
+    'E o ponto importante: em Laranjeiras, as despesas do mês estão em **R$ 140.573,91**, muito próximas do faturamento. Já em Jacaraípe, as despesas ficaram em **R$ 60.888,01**, bem mais confortáveis em relação à receita.',
+    'Se quiser, eu posso te mostrar **os custos de Jacaraípe separados por categoria**.',
+  ].join('\n\n');
+  const companyCosts = [
+    '**Os custos de novembro/2026 estão em R$ 114.655,62.**',
+    'O principal peso é **Salário dos Colaboradores**, com **R$ 57.839,03**, cerca de **50%** do total. Depois vêm **Pró-labore** (R$ 28.000,00) e **ISS** (R$ 6.386,44).',
+    'Como comparação, o faturamento do mês foi de **R$ 218.887,85**.',
+    'Se quiser, eu posso te mostrar agora **os custos separados por unidade, Laranjeiras e Jacaraípe**.',
+  ].join('\n\n');
+
+  it('reconhece confirmações curtas e não confunde pedido novo', () => {
+    for (const text of ['quero', 'Quero!', 'me mostre', 'sim, pode', 'eu quero', 'ok, manda', 'pode ser']) {
+      expect(isAdvisorAgentConfirmation(text), text).toBe(true);
+    }
+    for (const text of ['quero as categorias', 'e de outubro?', 'quais empresas tem maior custo?', '']) {
+      expect(isAdvisorAgentConfirmation(text), text).toBe(false);
+    }
+  });
+
+  it('"quero" → o agente recebe a oferta exata (Jacaraípe por categoria) para executar', () => {
+    expect(extractAdvisorAgentOffer(laranjeiras)).toBe(
+      'Se quiser, eu posso te mostrar os custos de Jacaraípe separados por categoria.',
+    );
+    const block = buildAdvisorAgentAcceptedOfferBlock('quero', [
+      { role: 'user', content: 'isso é laranjeiras ou jacaraipe?' },
+      { role: 'assistant', content: laranjeiras },
+    ])!;
+    expect(block.type).toBe('PLATFORM_INSTRUCTIONS');
+    expect(block.content).toContain('os custos de Jacaraípe separados por categoria');
+    expect(block.content).toMatch(/Execute AGORA exatamente essa oferta/);
+  });
+
+  it('"me mostre" depois da oferta por unidade; resposta igual à anterior é repetição', () => {
+    const block = buildAdvisorAgentAcceptedOfferBlock('me mostre', [{ role: 'assistant', content: companyCosts }])!;
+    expect(block.content).toContain('os custos separados por unidade, Laranjeiras e Jacaraípe');
+    expect(isAdvisorAgentRepetition(companyCosts, companyCosts)).toBe(true);
+    expect(isAdvisorAgentRepetition(laranjeiras, laranjeiras)).toBe(true);
+  });
+
+  it('sem oferta na resposta anterior ou pergunta nova, nada é injetado', () => {
+    expect(buildAdvisorAgentAcceptedOfferBlock('quero', [{ role: 'assistant', content: 'Faturamento: R$ 10,00.' }])).toBeNull();
+    expect(buildAdvisorAgentAcceptedOfferBlock('quero as categorias', [{ role: 'assistant', content: laranjeiras }])).toBeNull();
+  });
+
+  it('no fluxo completo, a oferta aceita entra como instrução de plataforma', async () => {
+    const { provider, inputs } = scriptedProvider([
+      () => ({ text: laranjeiras, usage }),
+      () => ({ text: 'Jacaraípe por categoria: Salário R$ 37.697,53; Aluguel R$ 3.721,55.', usage }),
+    ]);
+    const { send } = createHarness(provider, []);
+    await send.execute(ask('isso é laranjeiras ou jacaraipe?'));
+    await send.execute(ask('quero'));
+    const accepted = inputs[1]!.blocks.filter(
+      (b) => b.type === 'PLATFORM_INSTRUCTIONS' && b.content.startsWith('OFERTA ACEITA'),
+    );
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]!.content).toContain('custos de Jacaraípe separados por categoria');
+    expect(inputs[0]!.blocks.some((b) => b.content.startsWith('OFERTA ACEITA'))).toBe(false);
   });
 });

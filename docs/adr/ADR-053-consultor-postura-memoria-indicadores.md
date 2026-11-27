@@ -55,7 +55,24 @@ em perguntas de decisão. Nos outros casos:
    - Sem travessão: as instruções proíbem, e `normalizeAdvisorAgentMarkdown` troca o travessão entre palavras por vírgula.
    - A tool `dashboard_month_expenses_by_category` mostra as despesas do mês por categoria e fecha com o card. O pago vem de `realizedByCategory.outflows`; o a pagar, dos títulos de `selectExpectedOpenPayables`, agrupados pela categoria do título (título com várias categorias = "Mais de uma categoria").
    - `dashboard_expense_composition` (estoque total em aberto) fica marcada como "não é a despesa do mês".
-6. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+6. **Sem fatos pré-carregados no agente** (2026-11-27): o bloco `FINANCIAL_FACTS` (empresa inteira, só caixa
+   realizado e categorias do já pago) deixa de ser enviado no modo agente. Com ele, o modelo respondia
+   "custos" com as saídas pagas (sem o a pagar do card Despesas), ignorava a unidade pedida e repetia a mesma
+   resposta em confirmações. Agora todo número vem de tool, com período e unidade explícitos.
+   `financial_month_summary` deixou de trazer categorias do realizado; categorias de custo vêm de
+   `dashboard_month_expenses_by_category`, que devolve primeiro o total do card e as categorias combinadas.
+7. **Sem repetição** (2026-11-27):
+   - Nas instruções, "detalhar" desce um nível. Por exemplo, os totais por unidade viram as categorias de cada unidade.
+   - O agente não repete uma resposta anterior.
+   - Em caso de dúvida, faz uma pergunta curta com opções.
+   - O filtro por unidade continua valendo nos pedidos seguintes.
+   - Proteção em código: `isAdvisorAgentRepetition`, em `run-advisor-agent.ts`, compara a resposta com a anterior. A resposta conta como repetição se ao menos 60% dos trechos de três palavras forem iguais, ou se trouxer só valores em R$ que já tinham sido citados.
+   - Nesse caso, o agente recebe um aviso de plataforma e faz uma nova tentativa, uma única vez por resposta. O evento é registrado no log como `advisor_agent_repetition_retry`.
+8. **Oferta aceita explícita** (2026-11-27): quando a mensagem é só uma confirmação curta ("quero", "sim, pode",
+   "me mostre"; até 5 palavras, todas de confirmação), o backend extrai a última frase de oferta da resposta
+   anterior (`extractAdvisorAgentOffer`). Ela vai ao agente como bloco de plataforma "OFERTA ACEITA",
+   mandando executar exatamente aquela oferta. O texto da oferta vai citado como dado.
+9. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
    checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
 
 ## Consequências

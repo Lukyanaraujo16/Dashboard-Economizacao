@@ -217,6 +217,7 @@ import {
   normalizeAdvisorAgentMarkdown,
   ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS,
   buildAdvisorAgentBlocks,
+  buildAdvisorAgentAcceptedOfferBlock,
   buildAdvisorAgentConversation,
   runAdvisorAgentLoop,
 } from './run-advisor-agent.js';
@@ -2030,11 +2031,13 @@ async function answerWithAdvisorAgent(input: {
         })
       : built;
   const blocks = withCompanyMemory(
-    buildAdvisorAgentBlocks(withDocuments.blocks, agentInstructions(built.monthKey), {
-      keepMonthFacts: built.monthKey === currentMonthKey,
-    }),
+    buildAdvisorAgentBlocks(withDocuments.blocks, agentInstructions(built.monthKey)),
     companyMemory,
   );
+  const acceptedOffer = buildAdvisorAgentAcceptedOfferBlock(input.question, conversation);
+  if (acceptedOffer !== null) {
+    blocks.push(acceptedOffer);
+  }
 
   let run = await deps.runs.createRun(tenantId, {
     userId: input.userId,
