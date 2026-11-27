@@ -180,3 +180,16 @@ export async function runAdvisorAgentLoop(input: {
   }
   return { text: ADVISOR_AGENT_EMPTY_ANSWER, usage, rounds };
 }
+
+/**
+ * Rede de segurança do formato conversacional: remove marcação markdown que o chat exibiria crua
+ * (negrito, títulos, marcadores com asterisco). Conteúdo e números ficam intactos.
+ */
+export function stripAdvisorAgentMarkdown(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/gs, '$1')
+    .replace(/__(.+?)__/gs, '$1')
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+    .replace(/^([ \t]*)\*[ \t]+/gm, '$1- ')
+    .replace(/\*\*/g, '');
+}

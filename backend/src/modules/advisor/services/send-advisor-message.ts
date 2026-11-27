@@ -208,6 +208,7 @@ import { buildAdvisorAgentInstructions } from '../domain/advisor-agent-instructi
 import { civilTodayInSaoPaulo } from '../../analytics/domain/analytical-timezone.js';
 import { civilMonthKey, formatCivilDateKey } from '../../analytics/domain/civil-calendar.js';
 import {
+  stripAdvisorAgentMarkdown,
   ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS,
   buildAdvisorAgentBlocks,
   buildAdvisorAgentConversation,
@@ -2062,7 +2063,7 @@ async function answerWithAdvisorAgent(input: {
     const consultantMessage = await deps.conversations.createMessage(tenantId, input.conversationId, {
       senderType: 'CONSULTANT',
       // A anotação de filtros é só do histórico; se o modelo ecoar, não chega ao usuário.
-      content: sanitizeConsultantText(stripAdvisorAgentScopeNotes(result.text)),
+      content: sanitizeConsultantText(stripAdvisorAgentMarkdown(stripAdvisorAgentScopeNotes(result.text))),
     });
     run = await deps.runs.updateRun(tenantId, run.id, {
       status: 'SUCCEEDED',

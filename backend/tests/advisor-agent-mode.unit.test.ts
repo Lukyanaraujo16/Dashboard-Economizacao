@@ -20,6 +20,7 @@ import type { ConsultantSettingsView } from '../src/modules/advisor/domain/effec
 import type { AiMessageRecord, AiRunRecord } from '../src/modules/advisor/domain/types.js';
 import { createAllowAllConsultantRateLimiter } from '../src/modules/advisor/services/consultant-rate-limiter.js';
 import {
+  stripAdvisorAgentMarkdown,
   buildAdvisorAgentBlocks,
   ADVISOR_AGENT_EMPTY_ANSWER,
   ADVISOR_AGENT_MAX_TOOL_ROUNDS,
@@ -649,5 +650,36 @@ describe('modo agente — identidade global do Consultor', () => {
     });
     expect(text.startsWith('Você é o Consultor Financeiro da Dashboard Economização')).toBe(true);
     expect(text).not.toContain('Seu nome é');
+  });
+});
+
+describe('tom de consultor humano', () => {
+  it('remove marcação markdown sem alterar conteúdo e valores', () => {
+    const raw = [
+      'Pensando em **contratar um colaborador**, eu diria: **viável com cuidado**.',
+      '### O que os números mostram em novembro/2026',
+      '* **Faturamento:** R$ 218.887,85',
+      '- Saldo bancário hoje: R$ 248.409,20',
+    ].join('\n');
+    expect(stripAdvisorAgentMarkdown(raw)).toBe(
+      [
+        'Pensando em contratar um colaborador, eu diria: viável com cuidado.',
+        'O que os números mostram em novembro/2026',
+        '- Faturamento: R$ 218.887,85',
+        '- Saldo bancário hoje: R$ 248.409,20',
+      ].join('\n'),
+    );
+  });
+
+  it('instruções pedem contexto antes da análise e texto sem markdown', () => {
+    const text = buildAdvisorAgentInstructions({
+      todayKey: '2026-11-27',
+      currentMonthKey: '2026-11',
+      selectedMonthKey: '2026-11',
+    });
+    expect(text).toMatch(/NÃO despeje números ainda/);
+    expect(text).toMatch(/salário pretendido/);
+    expect(text).toMatch(/sem markdown: nada de asteriscos/);
+    expect(text).not.toMatch(/tabelas markdown quando ajudar/);
   });
 });
