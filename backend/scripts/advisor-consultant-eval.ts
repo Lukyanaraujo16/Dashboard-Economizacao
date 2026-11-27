@@ -70,6 +70,24 @@ const SCENARIOS: readonly Scenario[] = [
     ],
   },
   {
+    name: 'Custos de cada empresa = separado por unidade',
+    turns: [
+      {
+        user: 'Quais os custos de cada empresa?',
+        checks: [...DATA, hasNumbers, noReoffer, { label: 'separa por unidade (2+ valores)', test: (reply) => (reply.match(/R\$\s?\d/g) ?? []).length >= 2 }],
+      },
+    ],
+  },
+  {
+    name: 'Maior custo por empresa = despesas, não faturamento',
+    turns: [
+      {
+        user: 'Quais empresas têm maior custo?',
+        checks: [...DATA, hasNumbers, noReoffer, mentions(/(despesa|custo|gasto)/i, 'fala de despesas')],
+      },
+    ],
+  },
+  {
     name: 'Confirmação de oferta executa',
     turns: [
       { user: 'Como estão minhas despesas este mês?', checks: [...DATA, hasNumbers] },

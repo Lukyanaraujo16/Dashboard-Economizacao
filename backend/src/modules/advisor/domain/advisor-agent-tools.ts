@@ -31,13 +31,14 @@ export const AGENT_MONTH_SERIES_TOOL_NAME = 'financial_month_series';
 export const AGENT_CURRENT_POSITION_TOOL_NAME = 'current_financial_position';
 export const AGENT_LIST_COST_CENTERS_TOOL_NAME = 'list_cost_centers';
 export const AGENT_BILLING_COST_CENTER_TOOL_NAME = 'billing_by_cost_center';
-export const AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME = 'billing_cost_center_ranking';
+export const AGENT_COST_CENTER_RANKING_TOOL_NAME = 'cost_center_ranking';
 export const AGENT_CONSULTANT_INDICATORS_TOOL_NAME = 'consultant_indicators';
 
 /** Teto de centros consultados em uma chamada de ranking (cada centro = 1 fluxo mensal). */
 export const AGENT_RANKING_MAX_COST_CENTERS = 40;
 const RANKING_CONCURRENCY = 5;
 const INDICATOR_WINDOWS = [3, 6, 12] as const;
+const RANKING_METRICS_SCHEMA = ['billing', 'expenses'] as const;
 
 export const AGENT_SERIES_MAX_MONTHS = 24;
 const CATEGORY_TOP_N = 8;
@@ -102,14 +103,17 @@ export const AGENT_EXTRA_TOOLS: readonly AdvisorAnalyticalToolDefinition[] = [
     },
   },
   {
-    name: AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME,
+    name: AGENT_COST_CENTER_RANKING_TOOL_NAME,
     description:
-      'Faturamento oficial de TODOS os centros de custo ativos em um mês, do maior para o menor, com a participação de cada um e o faturamento da empresa inteira. Use para "quanto faturou cada unidade/filial/empresa/área", ranking ou comparação entre centros.',
+      'Faturamento (card Faturamento) e despesas (card Despesas) de TODAS as unidades/centros de custo ativos em um mês, com a participação de cada uma na empresa, ordenados pela métrica pedida. Use para "quanto faturou cada empresa/unidade" (metric=billing) e "qual empresa/unidade tem maior custo/gasto/despesa" (metric=expenses), ou para comparar unidades.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['monthKey'],
-      properties: { monthKey: MONTH_KEY_SCHEMA },
+      required: ['monthKey', 'metric'],
+      properties: {
+        monthKey: MONTH_KEY_SCHEMA,
+        metric: { type: 'string', enum: [...RANKING_METRICS_SCHEMA], description: 'billing = faturamento; expenses = despesas/custos/gastos.' },
+      },
     },
   },
   {
@@ -191,42 +195,60 @@ function share(part: Prisma.Decimal, total: Prisma.Decimal | null): string | nul
   return total === null || total.isZero() ? null : part.div(total).mul(100).toDecimalPlaces(1).toString();
 }
 
-/** Faturamento oficial por centro ativo (mesma regra de billing_by_cost_center: monthlyBilling + split por centro). */
-export async function buildBillingCostCenterRanking(input: {
+type RankingMetric = 'billing' | 'expenses';
+const RANKING_METRICS: readonly RankingMetric[] = ['billing', 'expenses'];
+
+/**
+ * Faturamento e despesas oficiais de cada centro ativo no mês (monthlyBilling/monthlyExpenses do fluxo
+ * filtrado pelo centro, mesma regra de billing_by_cost_center), ordenados pela métrica pedida.
+ */
+export async function buildCostCenterRanking(input: {
   readonly tenantId: string;
   readonly monthKey: string;
+  readonly metric: RankingMetric;
   readonly now?: Date;
   readonly deps: Pick<AdvisorAgentToolDependencies, 'cashFlow' | 'costCenters'>;
 }) {
-  const { tenantId, monthKey, now, deps } = input;
+  const { tenantId, monthKey, metric, now, deps } = input;
   const active = (await deps.costCenters.listByTenant(tenantId)).filter((row) => row.active);
   const centers = active.slice(0, AGENT_RANKING_MAX_COST_CENTERS);
   const [companyFlow, rows] = await Promise.all([
     deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now }),
     mapLimited(centers, RANKING_CONCURRENCY, async (center) => {
       const flow = await deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now, costCenterId: center.id });
-      const billing = monthlyBilling(flow);
-      return { name: center.name, billing: billing !== null && flow.costCenterCashSplit ? billing : null };
+      const split = flow.costCenterCashSplit;
+      return {
+        name: center.name,
+        billing: split ? monthlyBilling(flow) : null,
+        expenses: split ? monthlyExpenses(flow) : null,
+      };
     }),
   ]);
-  const companyBilling = monthlyBilling(companyFlow);
+  const company = { billing: monthlyBilling(companyFlow), expenses: monthlyExpenses(companyFlow) };
   const ranked = [...rows].sort((left, right) => {
-    if (left.billing === null || right.billing === null) {
-      return left.billing === null ? (right.billing === null ? 0 : 1) : -1;
+    const a = left[metric];
+    const b = right[metric];
+    if (a === null || b === null) {
+      return a === null ? (b === null ? 0 : 1) : -1;
     }
-    return right.billing.comparedTo(left.billing);
+    return b.comparedTo(a);
   });
   return {
     status: 'OK',
     monthKey,
-    companyBilling: amount(companyBilling),
+    sortedBy: metric,
+    company: { billing: amount(company.billing), expenses: amount(company.expenses) },
     costCenters: ranked.map((row) => ({
       name: row.name,
       billing: amount(row.billing),
-      shareOfCompany: row.billing === null ? null : share(row.billing, companyBilling),
+      billingShareOfCompany: row.billing === null ? null : share(row.billing, company.billing),
+      expenses: amount(row.expenses),
+      expensesShareOfCompany: row.expenses === null ? null : share(row.expenses, company.expenses),
+      billingMinusExpenses:
+        row.billing !== null && row.expenses !== null ? amount(row.billing.sub(row.expenses)) : null,
     })),
     omittedCostCenters: active.length - centers.length,
-    note: 'Valores null = faturamento do centro indisponível (nunca zero). A soma dos centros pode diferir do total da empresa por lançamentos sem centro ou rateados.',
+    note: 'billing = card Faturamento e expenses = card Despesas de cada unidade no mês. billingMinusExpenses NÃO é lucro. null = indisponível (nunca zero). A soma das unidades pode diferir do total da empresa por lançamentos sem centro ou rateados.',
   };
 }
 
@@ -378,9 +400,19 @@ export function createAdvisorAgentToolExecutor(input: {
             costCenters: rows.map((row) => ({ name: row.name, code: row.code, active: row.active })),
           };
           cardinality = rows.length;
-        } else if (call.name === AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME) {
+        } else if (call.name === AGENT_COST_CENTER_RANKING_TOOL_NAME) {
           const monthKey = readMonthKey(args.monthKey, 'monthKey');
-          const ranking = await buildBillingCostCenterRanking({ tenantId, monthKey, now: request.now, deps });
+          const metric = args.metric === undefined ? 'billing' : args.metric;
+          if (!(RANKING_METRICS as readonly unknown[]).includes(metric)) {
+            throw new AgentToolInputError('metric deve ser billing ou expenses.');
+          }
+          const ranking = await buildCostCenterRanking({
+            tenantId,
+            monthKey,
+            metric: metric as RankingMetric,
+            now: request.now,
+            deps,
+          });
           payload = ranking;
           cardinality = ranking.costCenters.length;
         } else if (call.name === AGENT_CONSULTANT_INDICATORS_TOOL_NAME) {

@@ -700,17 +700,22 @@ describe('tom de consultor humano', () => {
   });
 });
 
-describe('consultor — faturamento de todos os centros de custo', () => {
+describe('consultor — faturamento e despesas de todas as unidades', () => {
+  // despesas = saídas realizadas + 50 a pagar no prazo (fixture)
+  const unit = (inflows: string, outflows: string) => {
+    const base = flow('2026-11', inflows, '0');
+    return { ...base, realized: { ...base.realized, outflows: d(outflows) } } as MonthlyCashFlow;
+  };
   const byCenter: Record<string, MonthlyCashFlow> = {
-    'cc-1': flow('2026-11', '100', '0'),
-    'cc-2': flow('2026-11', '300', '0'),
-    'cc-3': { ...flow('2026-11', '50', '0'), costCenterCashSplit: false } as MonthlyCashFlow,
+    'cc-1': unit('100', '250'),
+    'cc-2': unit('300', '50'),
+    'cc-3': { ...unit('50', '10'), costCenterCashSplit: false } as MonthlyCashFlow,
   };
   const tools = createAdvisorAgentToolExecutor({
     deps: {
       cashFlow: {
         async getMonthlyCashFlow({ costCenterId }) {
-          return costCenterId === undefined ? flow('2026-11', '400', '0') : byCenter[costCenterId]!;
+          return costCenterId === undefined ? unit('400', '300') : byCenter[costCenterId]!;
         },
       },
       analytics: { getFinancialStockSnapshot: async () => { throw new Error('não usado'); } },
@@ -718,7 +723,7 @@ describe('consultor — faturamento de todos os centros de custo', () => {
         async listByTenant() {
           return [
             { id: 'cc-1', name: 'Jacaraípe', code: null, active: true },
-            { id: 'cc-2', name: 'Vitória', code: null, active: true },
+            { id: 'cc-2', name: 'Laranjeiras', code: null, active: true },
             { id: 'cc-3', name: 'Serra', code: null, active: true },
             { id: 'cc-4', name: 'Antiga', code: null, active: false },
           ];
@@ -726,21 +731,33 @@ describe('consultor — faturamento de todos os centros de custo', () => {
       },
     },
   });
-
-  it('ranking do maior para o menor, com participação; indisponível fica null e vai para o fim', async () => {
-    const result = await tools.execute({
+  const rank = async (metric: string) =>
+    tools.execute({
       tenantId: 'tenant-a',
-      call: { id: 'r1', name: 'billing_cost_center_ranking', arguments: { monthKey: '2026-11' } },
+      call: { id: 'r1', name: 'cost_center_ranking', arguments: { monthKey: '2026-11', metric } },
       now: NOW,
     });
-    expect(result.ok).toBe(true);
-    const body = JSON.parse(result.content);
-    expect(body.companyBilling).toBe('400');
-    expect(body.costCenters).toEqual([
-      { name: 'Vitória', billing: '300', shareOfCompany: '75' },
-      { name: 'Jacaraípe', billing: '100', shareOfCompany: '25' },
-      { name: 'Serra', billing: null, shareOfCompany: null },
-    ]);
+
+  it('"maior custo" ordena por despesas (card Despesas), não por faturamento', async () => {
+    const body = JSON.parse((await rank('expenses')).content);
+    expect(body.sortedBy).toBe('expenses');
+    expect(body.company).toEqual({ billing: '400', expenses: '350' });
+    expect(body.costCenters.map((row: { name: string }) => row.name)).toEqual(['Jacaraípe', 'Laranjeiras', 'Serra']);
+    expect(body.costCenters[0]).toEqual({
+      name: 'Jacaraípe',
+      billing: '100',
+      billingShareOfCompany: '25',
+      expenses: '300',
+      expensesShareOfCompany: '85.7',
+      billingMinusExpenses: '-200',
+    });
+    expect(body.costCenters[2]).toMatchObject({ name: 'Serra', billing: null, expenses: null });
+  });
+
+  it('faturamento ordena por billing; métrica inválida volta erro para o modelo', async () => {
+    const body = JSON.parse((await rank('billing')).content);
+    expect(body.costCenters.map((row: { name: string }) => row.name)).toEqual(['Laranjeiras', 'Jacaraípe', 'Serra']);
+    expect((await rank('lucro')).ok).toBe(false);
   });
 });
 
@@ -885,7 +902,11 @@ describe('consultor — raciocínio, confirmações e premissas', () => {
   });
 
   it('"cada empresa/unidade" = centros de custo, via ranking', () => {
-    expect(text).toMatch(/"Quanto faturou cada empresa\/unidade\?" = faturamento por centro de custo \(billing_cost_center_ranking\)/);
+    expect(text).toMatch(/"Quanto faturou cada empresa\/unidade\?" = cost_center_ranking com metric=billing/);
+    expect(text).toMatch(/"qual empresa\/unidade tem maior custo\/gasto\/despesa\?" = cost_center_ranking com metric=expenses/);
+    expect(text).toMatch(/custo, gasto e despesa NUNCA são respondidos com faturamento/);
+    expect(text).toMatch(/pedem a resposta SEPARADA por unidade, nunca o total da empresa inteira/);
+    expect(text).toMatch(/dashboard_month_expenses_by_category com o nome da unidade em costCenter/);
   });
 
   it('toda resposta traz leitura e proatividade; tamanho proporcional; encargos CLT', () => {

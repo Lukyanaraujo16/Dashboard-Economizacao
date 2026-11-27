@@ -25,9 +25,11 @@ em perguntas de decisão. Nos outros casos:
    - O tamanho da resposta é proporcional à pergunta.
    - Para contratação CLT, o agente declara a premissa de encargos.
    - Em perguntas fora dos dados (impostos, legislação), dá uma orientação geral e recomenda o contador.
-2. **Tool `billing_cost_center_ranking`** (`domain/advisor-agent-tools.ts`): retorna o faturamento oficial de
-   cada centro ativo no mês. A regra é a mesma de `billing_by_cost_center` (`monthlyBilling` +
-   `costCenterCashSplit`). Centro indisponível retorna `null`, nunca zero. O teto é de 40 centros por chamada.
+2. **Tool `cost_center_ranking`** (`domain/advisor-agent-tools.ts`): traz o faturamento (`monthlyBilling`) e as despesas
+   (`monthlyExpenses`) oficiais de cada centro ativo no mês, ordenados pela métrica pedida (`billing` ou `expenses`).
+   O fluxo é filtrado pelo centro e exige `costCenterCashSplit`, com a mesma regra de `billing_by_cost_center`.
+   Centro indisponível retorna `null`, nunca zero. O teto é de 40 centros por chamada.
+   `billingMinusExpenses` não é lucro.
 3. **Tool `consultant_indicators`**: indicadores derivados de peças oficiais, sem fórmula nova de faturamento,
    despesa ou resultado.
    - Janela: os últimos N meses **fechados** (N = 3, 6 ou 12), sem incluir o mês corrente.
