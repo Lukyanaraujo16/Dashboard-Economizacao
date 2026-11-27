@@ -20,7 +20,7 @@ import type { ConsultantSettingsView } from '../src/modules/advisor/domain/effec
 import type { AiMessageRecord, AiRunRecord } from '../src/modules/advisor/domain/types.js';
 import { createAllowAllConsultantRateLimiter } from '../src/modules/advisor/services/consultant-rate-limiter.js';
 import {
-  stripAdvisorAgentMarkdown,
+  normalizeAdvisorAgentMarkdown,
   buildAdvisorAgentBlocks,
   ADVISOR_AGENT_EMPTY_ANSWER,
   ADVISOR_AGENT_MAX_TOOL_ROUNDS,
@@ -654,32 +654,38 @@ describe('modo agente — identidade global do Consultor', () => {
 });
 
 describe('tom de consultor humano', () => {
-  it('remove marcação markdown sem alterar conteúdo e valores', () => {
+  it('mantém negrito; título vira negrito e marcador * vira hífen', () => {
     const raw = [
       'Pensando em **contratar um colaborador**, eu diria: **viável com cuidado**.',
       '### O que os números mostram em novembro/2026',
       '* **Faturamento:** R$ 218.887,85',
       '- Saldo bancário hoje: R$ 248.409,20',
     ].join('\n');
-    expect(stripAdvisorAgentMarkdown(raw)).toBe(
+    expect(normalizeAdvisorAgentMarkdown(raw)).toBe(
       [
-        'Pensando em contratar um colaborador, eu diria: viável com cuidado.',
-        'O que os números mostram em novembro/2026',
-        '- Faturamento: R$ 218.887,85',
+        'Pensando em **contratar um colaborador**, eu diria: **viável com cuidado**.',
+        '**O que os números mostram em novembro/2026**',
+        '- **Faturamento:** R$ 218.887,85',
         '- Saldo bancário hoje: R$ 248.409,20',
       ].join('\n'),
     );
   });
 
-  it('instruções pedem contexto antes da análise e texto sem markdown', () => {
+  it('instruções: decisão sem contexto vira perguntas; negrito sim, # e * não', () => {
     const text = buildAdvisorAgentInstructions({
       todayKey: '2026-11-27',
       currentMonthKey: '2026-11',
       selectedMonthKey: '2026-11',
     });
-    expect(text).toMatch(/NÃO despeje números ainda/);
+    const posture = text.indexOf('POSTURA DE CONSULTOR');
+    expect(posture).toBeGreaterThan(-1);
+    expect(posture).toBeLessThan(text.indexOf('COMO TRABALHAR'));
+    expect(text).toMatch(/NÃO cite números e NÃO dê veredito/);
     expect(text).toMatch(/salário pretendido/);
-    expect(text).toMatch(/sem markdown: nada de asteriscos/);
-    expect(text).not.toMatch(/tabelas markdown quando ajudar/);
+    expect(text).toMatch(/use \*\*negrito\*\*/);
+    expect(text).toMatch(/Não use títulos com #/);
+    expect(text).not.toMatch(/nada de asteriscos, negrito/);
+    // a regra genérica de "assuma a interpretação" não vale para decisões
+    expect(text).toMatch(/Perguntas de DECISÃO seguem a seção POSTURA DE CONSULTOR/);
   });
 });

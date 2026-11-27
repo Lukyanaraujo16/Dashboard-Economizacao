@@ -182,14 +182,11 @@ export async function runAdvisorAgentLoop(input: {
 }
 
 /**
- * Rede de segurança do formato conversacional: remove marcação markdown que o chat exibiria crua
- * (negrito, títulos, marcadores com asterisco). Conteúdo e números ficam intactos.
+ * Normaliza o markdown para o que o chat renderiza: negrito e listas com hífen ficam;
+ * títulos "###" viram linha em negrito e marcadores "* " viram "- " (antes apareciam crus).
  */
-export function stripAdvisorAgentMarkdown(text: string): string {
+export function normalizeAdvisorAgentMarkdown(text: string): string {
   return text
-    .replace(/\*\*(.+?)\*\*/gs, '$1')
-    .replace(/__(.+?)__/gs, '$1')
-    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
-    .replace(/^([ \t]*)\*[ \t]+/gm, '$1- ')
-    .replace(/\*\*/g, '');
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, (_match, title: string) => `**${title.replace(/\*\*/g, '')}**`)
+    .replace(/^([ \t]*)\*[ \t]+/gm, '$1- ');
 }

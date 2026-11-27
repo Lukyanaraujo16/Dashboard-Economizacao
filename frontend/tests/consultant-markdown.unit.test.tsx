@@ -57,3 +57,25 @@ describe('ConsultantMarkdown', () => {
     expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 });
+
+describe('ConsultantMarkdown — formato do agente', () => {
+  it('título com # vira negrito e itens após texto viram lista, sem marcador cru', () => {
+    const { container } = render(
+      <ConsultantMarkdown
+        text={[
+          '### O que os números mostram em novembro/2026',
+          '* **Faturamento:** R$ 218.887,85',
+          '  - **Saldo bancário hoje:** R$ 248.409,20',
+          '',
+          'Ponto principal: a folga pode apertar.',
+          '1) Revise o custo',
+        ].join('\n')}
+      />,
+    );
+    expect(screen.getByText('O que os números mostram em novembro/2026').tagName).toBe('STRONG');
+    expect(screen.getByText('Faturamento:').closest('ul')).toBeTruthy();
+    expect(screen.getByText('Saldo bancário hoje:').tagName).toBe('STRONG');
+    expect(screen.getByText('Revise o custo').closest('ol')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/#|\*/);
+  });
+});
