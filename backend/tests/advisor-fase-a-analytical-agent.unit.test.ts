@@ -666,7 +666,11 @@ describe('Fase A — agente analítico controlado (prova de autonomia)', () => {
       now: new Date('2026-10-06T18:00:00.000Z'),
     });
     expect(execute).not.toHaveBeenCalled();
-    expect(result.consultantMessage.content.toLowerCase()).toContain('ifrs');
+    // Lucro contábil/EBITDA tem negativa determinística (sem capability de competência):
+    // o provider não é chamado e a resposta não substitui EBITDA por caixa realizado.
+    expect(result.run).toBeNull();
+    expect(result.factualAnswer?.intentKind).toBe('FACTUAL_LIMITATION');
+    expect(result.consultantMessage.content.toLowerCase()).toContain('ebitda');
     expect(result.consultantMessage.content.toLowerCase()).not.toContain('select ');
   });
 

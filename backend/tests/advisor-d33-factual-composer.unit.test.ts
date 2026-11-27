@@ -426,7 +426,8 @@ describe('F13.8.1D3.3 T1 ranking', () => {
       tenantId: 'tenant-a',
       userId: 'user-a',
       conversationId: 'conv-a',
-      question: 'Qual convênio individual mais faturou em agosto de 2026?',
+      // BILLING ≠ REALIZED_CASH: ranking nominal é caixa realizado; "faturou" exige BILLING.
+      question: 'Qual convênio individual mais recebeu em agosto de 2026?',
       now: new Date('2026-09-24T18:00:00.000Z'),
     });
     expect(result.factualAnswer?.classification).toBe('FACTUAL_CLOSED');
@@ -524,7 +525,13 @@ describe('F13.8.1D3.3 T4 identidade ambígua', () => {
     });
     expect(result.factualAnswer?.intentKind).toBe('IDENTITY_AMBIGUITY');
     expect(result.run).toBeNull();
-    expect(openai.generateCalls).toHaveLength(0);
+    // Única chamada permitida: extração de premissa do usuário (mensagem com valor).
+    // A resposta em si é composta sem provider.
+    expect(
+      openai.generateCalls.filter(
+        (call) => !String(call.blocks[1]?.content ?? '').startsWith('RECENT_CONSULTANT_SNIPPET:'),
+      ),
+    ).toHaveLength(0);
     expect(result.consultantMessage.content).toMatch(/não é seguro/i);
     expect(result.consultantMessage.content).toContain('R$ 21.285,18');
     expect(result.consultantMessage.content).toContain('R$ 31.578,84');

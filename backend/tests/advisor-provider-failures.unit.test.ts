@@ -121,6 +121,13 @@ function builtContext(): AdvisorBuiltContext {
         content: 'plataforma',
         trustLevel: 'PLATFORM',
       },
+      // Fatos tenant-wide do preload: satisfazem a obligation BILLING do gate de
+      // completude, isolando este teste no comportamento do provider.
+      {
+        type: 'FINANCIAL_FACTS',
+        content: 'fatos financeiros oficiais do mês',
+        trustLevel: 'ANALYTICAL_FACT',
+      },
       {
         type: 'USER_QUESTION',
         content: 'Quanto faturou?',

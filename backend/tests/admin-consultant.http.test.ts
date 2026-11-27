@@ -983,6 +983,9 @@ describe('API administrativa /admin/consultant (F13.4)', () => {
       }).build({
         tenantId: tenant.id,
         question: 'Qual é a meta interna de faturamento?',
+        // Texto legado (~22k) satura o orçamento de 24k e esvazia TENANT_KNOWLEDGE; o modo
+        // agente envia as próprias instruções (ADR-052, "Orçamento de contexto").
+        platformInstructions: () => 'PLATFORM_TEST_INSTRUCTIONS',
       });
 
       const knowledgeBlock = context.blocks.find((block) => block.type === 'TENANT_KNOWLEDGE');

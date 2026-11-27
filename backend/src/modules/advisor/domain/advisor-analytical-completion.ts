@@ -83,9 +83,9 @@ const OBLIGATION_TOOL_PROVIDERS: Record<AnalyticalObligation, readonly string[]>
     'cash_cost_center_movement_lines',
     'cash_cost_center_lookup',
     'cash_result_cost_center_lookup',
-    'cash_nominal_lookup',
-    'cash_nominal_ranking',
-    'compare_cash_nominal',
+    'cash_nominal_dimension_lookup',
+    'cash_nominal_dimension_ranking',
+    'compare_cash_nominal_dimension',
     'cash_cost_center_ranking',
     'payable_titles',
   ],
@@ -96,7 +96,7 @@ const OBLIGATION_TOOL_PROVIDERS: Record<AnalyticalObligation, readonly string[]>
    * Path determinístico C.2.1 cobre billing por centro antes do agente.
    */
   BILLING: ['compare_cash_months'],
-  COMPARISON: ['compare_cash_months', 'compare_cash_cost_center', 'compare_cash_nominal'],
+  COMPARISON: ['compare_cash_months', 'compare_cash_cost_center', 'compare_cash_nominal_dimension'],
   // Composição/driver: ranking por categoria OU linhas (ambos explicam concentração).
   COMPOSITION: [
     'cash_realized_breakdown',
@@ -106,7 +106,7 @@ const OBLIGATION_TOOL_PROVIDERS: Record<AnalyticalObligation, readonly string[]>
   MOVEMENTS: ['cash_movement_lines', 'cash_cost_center_movement_lines', 'payable_titles'],
   RANKING: [
     'cash_realized_breakdown',
-    'cash_nominal_ranking',
+    'cash_nominal_dimension_ranking',
     'cash_cost_center_ranking',
     'payable_titles',
   ],
@@ -341,7 +341,7 @@ export function analyzeToolEvidence(
   const name = evidence.toolName.trim();
   if (
     name === 'cash_realized_breakdown' ||
-    name === 'cash_nominal_ranking' ||
+    name === 'cash_nominal_dimension_ranking' ||
     name === 'cash_cost_center_ranking'
   ) {
     satisfies.add('VALUE');
@@ -352,7 +352,7 @@ export function analyzeToolEvidence(
   } else if (
     name === 'compare_cash_months' ||
     name === 'compare_cash_cost_center' ||
-    name === 'compare_cash_nominal'
+    name === 'compare_cash_nominal_dimension'
   ) {
     satisfies.add('VALUE');
     satisfies.add('COMPARISON');
@@ -366,7 +366,7 @@ export function analyzeToolEvidence(
   } else if (
     name === 'cash_cost_center_lookup' ||
     name === 'cash_result_cost_center_lookup' ||
-    name === 'cash_nominal_lookup'
+    name === 'cash_nominal_dimension_lookup'
   ) {
     satisfies.add('VALUE');
   } else if (name === 'payable_titles') {

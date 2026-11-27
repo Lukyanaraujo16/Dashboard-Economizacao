@@ -394,7 +394,9 @@ export function canDeterministicPathFullyAnswer(input: {
     }
   }
 
-  if (demand.wantsCompositionOrDriver && !path.operations.has('COMPOSITION') && !path.operations.has('BREAKDOWN') && !path.operations.has('MOVEMENTS')) {
+  // IDENTITY_AMBIGUITY é recusa estruturada de consolidação: o "por quê" já vem
+  // dos fatos nominais; não depende de composição por categoria.
+  if (demand.wantsCompositionOrDriver && path.intentKind !== 'IDENTITY_AMBIGUITY' && !path.operations.has('COMPOSITION') && !path.operations.has('BREAKDOWN') && !path.operations.has('MOVEMENTS')) {
     if (path.operations.has('COMPARE') && !path.operations.has('COMPOSITION')) {
       return false;
     }

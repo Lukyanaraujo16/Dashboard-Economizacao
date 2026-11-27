@@ -470,14 +470,20 @@ describe('segurança multi-tenant do Consultor (F13.5)', () => {
       headers: { cookie },
       payload: { title: 'Suporte no tenant A' },
     });
-    expect(created.statusCode).toBe(403);
-    expect(created.json().error.code).toBe('FORBIDDEN');
+    // Support Mode conversa no tenant suportado (64a315e "libera consultor no modo suporte"):
+    // a conversa é do operador, presa ao tenant da sessão; conversas de usuários seguem invisíveis.
+    expect(created.statusCode).toBe(201);
     expectNoSecretLeak(created.body);
+    const supportConversation = await prisma.aiConversation.findUniqueOrThrow({
+      where: { id: created.json().id as string },
+    });
+    expect(supportConversation.tenantId).toBe(supported.tenant.id);
+    expect(supportConversation.userId).toBe(admin.id);
     expect(
       await prisma.aiConversation.count({
         where: { tenantId: supported.tenant.id, userId: admin.id },
       }),
-    ).toBe(0);
+    ).toBe(1);
 
     const persisted = await prisma.aiConversation.findUniqueOrThrow({
       where: { id: tenantConversationId },

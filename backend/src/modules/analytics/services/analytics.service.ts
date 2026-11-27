@@ -586,16 +586,6 @@ async function loadCashFlowForecast(
   };
 }
 
-async function loadDueDateWindow(
-  findActiveByDueDateRange: ReceivableReadRepository['findActiveByDueDateRange'],
-  scope: { readonly tenantId: string; readonly integrationId?: string },
-  from: Date,
-  to: Date,
-): Promise<ReturnType<typeof mapUpcomingInstallments>> {
-  const records = await findActiveByDueDateRange({ ...scope, from, to });
-  return mapUpcomingInstallments(records);
-}
-
 async function loadUpcoming(
   deps: AnalyticsServiceDependencies,
   side: 'receivable' | 'payable',

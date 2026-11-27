@@ -580,7 +580,6 @@ async function runCase(
 
 function summarize(report: CaseReport) {
   const lastCompletion = report.completionEvents[report.completionEvents.length - 1] ?? null;
-  const lastEvidence = report.evidenceEvents[report.evidenceEvents.length - 1] ?? null;
   const payableTools = report.toolCalls.filter((t) => t.name === 'payable_titles');
   const cashTools = report.toolCalls.filter(
     (t) =>

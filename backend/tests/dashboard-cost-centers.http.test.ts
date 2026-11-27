@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../src/app/build-app.js';
 import { loadEnvironment } from '../src/config/env.js';
@@ -39,6 +39,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(
     [...apps].map(async (app) => {
       try {
@@ -323,6 +324,10 @@ describe('GET /dashboard/cost-centers', () => {
   });
 
   it('Relatórios from/to: somente ativos; Home passado continua historical', async () => {
+    // Fixa o "hoje" em set/2026: o cenário usa ago=passado, set=atual, out=futuro.
+    // Só Date é falsificado (timers reais) para não travar Fastify/Redis/Prisma.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-15T15:00:00.000Z'));
     const app = await buildTestApp();
     const seeded = await seedConnected('cc-reports-active');
     const other = await seedConnected('cc-reports-other');

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadEnvironment } from '../src/config/env.js';
 import { encryptSecret } from '../src/infrastructure/crypto/secret-box.js';
@@ -847,6 +847,17 @@ describe('Correção 10-F — CONFIRMED_UPSTREAM_ORPHAN', () => {
 });
 
 describe('Correção 10-F — bounded discovery + checkpoint', () => {
+  // Fixtures usam baixas em 2026-08-20/21; a discovery olha só os últimos
+  // LIFECYCLE_PROBE_OCCURRED_ON_LOOKBACK_DAYS a partir de "hoje". Fixa o relógio
+  // (somente Date) para o cenário não sair da janela com o passar do tempo.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-05T12:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('T/U/S/Y — NULL first, sem starvation, limit 100, fora de 90d excluído', async () => {
     const { tenant, integration } = await seedConnected('10f-discovery');
     const today = utcCivilDate(new Date());

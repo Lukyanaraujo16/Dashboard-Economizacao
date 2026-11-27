@@ -267,7 +267,10 @@ describe('F13.8.5E capability denied no runtime', () => {
   });
 
   it('pergunta interpretativa sobre categorias ainda chega ao provider', async () => {
-    const execute = vi.fn(async () => ({
+    // Contrato AdvisorAnalyticalToolResult: id/name ecoam a chamada executada.
+    const execute = vi.fn(async (input: { readonly call: { readonly id: string; readonly name: string } }) => ({
+      id: input.call.id,
+      name: input.call.name,
       ok: true,
       content: JSON.stringify({ status: 'OK', items: [] }),
       monthKey: '2026-08',

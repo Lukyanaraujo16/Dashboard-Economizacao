@@ -187,7 +187,8 @@ describe('GET /dashboard/month-end-cash-pressure', () => {
         installment({
           externalId: 'ar-in',
           status: 'OPEN',
-          dueDate: addCivilDays(today, 5),
+          // Último dia do mês civil: sempre dentro de [hoje, fim do mês], inclusive no fim do mês.
+          dueDate: to,
           unpaid: '10.50',
         }),
         installment({
@@ -210,13 +211,13 @@ describe('GET /dashboard/month-end-cash-pressure', () => {
         installment({
           externalId: 'ap-in',
           status: 'OPEN',
-          dueDate: addCivilDays(today, 2),
+          dueDate: today,
           unpaid: '40.75',
         }),
         installment({
           externalId: 'ap-paid',
           status: 'PAID',
-          dueDate: addCivilDays(today, 1),
+          dueDate: today,
           unpaid: '999',
         }),
       ],
@@ -227,7 +228,7 @@ describe('GET /dashboard/month-end-cash-pressure', () => {
         installment({
           externalId: 'ap-b',
           status: 'OPEN',
-          dueDate: addCivilDays(today, 2),
+          dueDate: today,
           unpaid: '333',
         }),
       ],
