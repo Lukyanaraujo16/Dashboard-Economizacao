@@ -377,6 +377,56 @@ export function dashboardReceivableStockDetailsPath(
   })}`;
 }
 
+export type DashboardReceivableTitlesPathOptions = {
+  readonly scope: 'month' | 'overdue_global';
+  readonly monthKey?: string | null;
+  readonly costCenterId?: string | null;
+  readonly categoryId?: string | null;
+  readonly dueSituations?: readonly ('OVERDUE' | 'DUE_TODAY' | 'UPCOMING')[];
+  readonly query?: string | null;
+  readonly sort?: 'dueDate' | 'overdueDays' | 'unpaid' | 'customer' | null;
+  readonly order?: 'asc' | 'desc' | null;
+  readonly limit?: number | null;
+  readonly cursor?: string | null;
+};
+
+/** Marco D1 — GET /dashboard/receivables/titles (paginado por cursor). */
+export function dashboardReceivableTitlesPath(options: DashboardReceivableTitlesPathOptions): string {
+  const params = new URLSearchParams({ scope: options.scope });
+  const monthKey = options.scope === 'month' ? options.monthKey?.trim() : undefined;
+  if (monthKey) {
+    params.set('month', monthKey);
+  }
+  const costCenterId = options.costCenterId?.trim();
+  if (costCenterId) {
+    params.set('costCenter', costCenterId);
+  }
+  const categoryId = options.categoryId?.trim();
+  if (categoryId) {
+    params.set('category', categoryId);
+  }
+  if (options.dueSituations && options.dueSituations.length > 0) {
+    params.set('dueSituation', options.dueSituations.join(','));
+  }
+  const query = options.query?.trim();
+  if (query) {
+    params.set('q', query);
+  }
+  if (options.sort) {
+    params.set('sort', options.sort);
+  }
+  if (options.order) {
+    params.set('order', options.order);
+  }
+  if (options.limit) {
+    params.set('limit', String(options.limit));
+  }
+  if (options.cursor) {
+    params.set('cursor', options.cursor);
+  }
+  return `${DASHBOARD_API_PREFIX}/receivables/titles?${params.toString()}`;
+}
+
 export function dashboardPayableStockDetailsPath(
   monthKey?: string | null,
   costCenterId?: string | null,

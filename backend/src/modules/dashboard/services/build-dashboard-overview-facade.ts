@@ -1,3 +1,4 @@
+import { createReceivableTitlesService } from '../../analytics/services/receivable-titles.service.js';
 import type { PrismaClient } from '../../../generated/prisma/client.js';
 import { createAnalyticsService } from '../../analytics/services/analytics.service.js';
 import { createExpectedReceivableDetailsService } from '../../analytics/services/expected-receivable-details.service.js';
@@ -95,6 +96,12 @@ export function buildDashboardOverviewFacade(input: {
         resolveOfficialBankBalanceBase(cashBalanceHistory, { tenantId, now }),
     }),
     expectedReceivableDetails: createExpectedReceivableDetailsService({
+      receivables,
+      categories,
+      parties,
+      costCenterAllocations,
+    }),
+    receivableTitles: createReceivableTitlesService({
       receivables,
       categories,
       parties,

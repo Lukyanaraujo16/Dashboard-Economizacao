@@ -287,7 +287,11 @@ describe('PRE-F13-HOME-POLISH-2 — drill-down e cobertura', () => {
     expect(
       within(dialog).getByText('Nenhum valor a receber vencido no momento.'),
     ).toBeTruthy();
-    expect(within(dialog).queryByText(/Cliente/i)).toBeNull();
+    // Marco D1: a lista de títulos vencidos substitui o aviso de indisponibilidade.
+    expect(within(dialog).getByRole('region', { name: 'Títulos de Vencido agora' })).toBeTruthy();
+    expect(
+      within(dialog).queryByText(/Lista de títulos vencidos ainda não disponível/),
+    ).toBeNull();
     expect(within(dialog).queryByText(/parcela/i)).toBeNull();
     expect(within(dialog).queryByText(/competência/i)).toBeNull();
   });
@@ -295,6 +299,8 @@ describe('PRE-F13-HOME-POLISH-2 — drill-down e cobertura', () => {
   it('P2-9 — A receber abre via KPI', async () => {
     const dialog = await openKpiExpand('A receber');
     expect(within(dialog).getByRole('heading', { name: 'A receber' })).toBeTruthy();
+    // Marco D1: lista completa do mês abaixo do gráfico.
+    expect(within(dialog).getByRole('region', { name: 'Títulos de A receber' })).toBeTruthy();
   });
 
   it('P2-10 — Despesas abre via KPI', async () => {

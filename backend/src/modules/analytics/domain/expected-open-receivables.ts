@@ -123,6 +123,8 @@ export type AccumulateReceivableOverdueResult = {
   readonly overdueOfMonth: Prisma.Decimal;
   /** Parcelas que entram em overdue.ofMonth (amount > 0). */
   readonly ofMonthItems: readonly OverdueOfMonthItem[];
+  /** Parcelas que compõem `overdue` (carteira global, amount > 0). Mesma soma, sem novo cálculo. */
+  readonly items: readonly OverdueOfMonthItem[];
 };
 
 /** Vencidos de recebíveis — espelha o ramo REVENUE de consumeStock no cash flow. */
@@ -133,6 +135,7 @@ export function accumulateReceivableOverdue(
   let overdue = ZERO;
   let overdueOfMonth = ZERO;
   const ofMonthItems: OverdueOfMonthItem[] = [];
+  const items: OverdueOfMonthItem[] = [];
 
   for (const row of input.rows) {
     if (!isActiveInstallment(row.installment)) {
@@ -159,6 +162,9 @@ export function accumulateReceivableOverdue(
         continue;
       }
       overdue = overdue.plus(split.overdue);
+      if (split.overdue.greaterThan(0)) {
+        items.push({ installment: row.installment, amount: split.overdue });
+      }
       if (isCivilDateInInclusiveRange(row.installment.dueDate, input.from, input.to)) {
         overdueOfMonth = overdueOfMonth.plus(split.overdue);
         if (split.overdue.greaterThan(0)) {
@@ -170,6 +176,8 @@ export function accumulateReceivableOverdue(
 
     if (isDashboardOverdue(row.installment, input.today)) {
       overdue = overdue.plus(row.installment.unpaid);
+      // isDashboardOverdue já exige unpaid > 0.
+      items.push({ installment: row.installment, amount: row.installment.unpaid });
       if (isCivilDateInInclusiveRange(row.installment.dueDate, input.from, input.to)) {
         overdueOfMonth = overdueOfMonth.plus(row.installment.unpaid);
         if (row.installment.unpaid.greaterThan(0)) {
@@ -182,7 +190,7 @@ export function accumulateReceivableOverdue(
     }
   }
 
-  return { available, overdue, overdueOfMonth, ofMonthItems };
+  return { available, overdue, overdueOfMonth, ofMonthItems, items };
 }
 
 export function compareExpectedOpenReceivableItems(

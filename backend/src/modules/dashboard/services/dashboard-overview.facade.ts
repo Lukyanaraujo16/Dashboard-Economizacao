@@ -25,7 +25,8 @@ import type { CostCenterReadRepository } from '../../finance/repositories/cost-c
 import type { FinancialCategoryReadRepository } from '../../finance/repositories/financial-category-read.repository.js';
 import type { DashboardCategoryFilter } from '../../analytics/domain/dashboard-home-filters.js';
 import type { DashboardSituation } from '../../analytics/domain/dashboard-home-filters.js';
-import { ForbiddenError, NotFoundError } from '../../../shared/errors/application-error.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../../shared/errors/application-error.js';
+import { InvalidReceivableTitlesCursorError } from '../../analytics/domain/receivable-titles.js';
 import { scheduleProactiveEvaluationForSavedMonth } from '../../advisor/domain/schedule-proactive-evaluation.js';
 import { resolveOperationalTenantId } from '../domain/operational-tenant.js';
 import { resolveCostCenterListVisibility } from '../domain/resolve-cost-center-list-visibility.js';
@@ -54,6 +55,7 @@ import type {
   DashboardExpectedReceivableDetailsResponse,
   DashboardExpectedPayableDetailsResponse,
   DashboardReceivableStockDetailsResponse,
+  DashboardReceivableTitlesResponse,
   DashboardPayableStockDetailsResponse,
   DashboardCashRealizedDetailsResponse,
   DashboardCashRealizedDayDetailsResponse,
@@ -72,6 +74,9 @@ import { toDashboardExpenseCompositionResponse } from '../http/to-dashboard-expe
 import { toDashboardExpectedReceivableDetailsResponse } from '../http/to-dashboard-expected-receivable-details-response.js';
 import { toDashboardExpectedPayableDetailsResponse } from '../http/to-dashboard-expected-payable-details-response.js';
 import { toDashboardReceivableStockDetailsResponse } from '../http/to-dashboard-receivable-stock-details-response.js';
+import { toDashboardReceivableTitlesResponse } from '../http/to-dashboard-receivable-titles-response.js';
+import type { DashboardReceivableTitlesQuery } from '../http/parse-dashboard-receivable-titles-query.js';
+import type { ReceivableTitlesService } from '../../analytics/services/receivable-titles.service.js';
 import { toDashboardPayableStockDetailsResponse } from '../http/to-dashboard-payable-stock-details-response.js';
 import { toDashboardCashRealizedDetailsResponse } from '../http/to-dashboard-cash-realized-details-response.js';
 import { toDashboardCashRealizedDayDetailsResponse } from '../http/to-dashboard-cash-realized-day-details-response.js';
@@ -217,6 +222,15 @@ export type DashboardOverviewFacade = {
     costCenterId?: string | null,
     categoryId?: string | null,
   ): Promise<DashboardPayableStockDetailsResponse>;
+  /** Marco D1 — títulos de "A receber" (month) ou "Vencido agora" (overdue_global), paginados. */
+  getReceivableTitles(
+    auth: AuthenticatedRequestContext,
+    input: DashboardReceivableTitlesQuery & {
+      readonly monthKey: string | null;
+      readonly costCenterId: string | null;
+      readonly categoryId: string | null;
+    },
+  ): Promise<DashboardReceivableTitlesResponse>;
   getCashRealizedDetails(
     auth: AuthenticatedRequestContext,
     input: {
@@ -304,6 +318,8 @@ export type DashboardOverviewFacadeDependencies = {
   readonly cashExpectedHorizon?: CashExpectedHorizonService;
   /** Detalhe lazy do A receber (CASH-4 receivable details). */
   readonly expectedReceivableDetails?: ExpectedReceivableDetailsService;
+  /** Marco D1 — listagem paginada de títulos a receber. */
+  readonly receivableTitles?: ReceivableTitlesService;
   /** Detalhe lazy de Contas a pagar (CASH-5 payable details). */
   readonly expectedPayableDetails?: ExpectedPayableDetailsService;
   /** 12-B — detalhe lazy de baixas realizadas por categoryKey. */
@@ -599,6 +615,38 @@ export function createDashboardOverviewFacade(
         ...categoryFilterSpread(categoryFilter),
       });
       return toDashboardReceivableStockDetailsResponse(details);
+    },
+
+    async getReceivableTitles(auth, input) {
+      const service = requireReceivableTitles(deps);
+      const tenantId = requireOperationalTenantId(auth);
+      const resolved = await resolveCostCenterId(deps, tenantId, input.costCenterId);
+      const categoryFilter = await resolveCategoryFilter(deps, tenantId, input.categoryId);
+      let titles;
+      try {
+        titles = await service.getReceivableTitles({
+          tenantId,
+          scope: input.scope,
+          ...(input.monthKey === null ? {} : { monthKey: input.monthKey }),
+          ...costCenterFilter(resolved),
+          ...categoryFilterSpread(categoryFilter),
+          dueSituations: input.dueSituations,
+          query: input.query,
+          sort: input.sort,
+          order: input.order,
+          limit: input.limit,
+          cursor: input.cursor,
+        });
+      } catch (error) {
+        if (error instanceof InvalidReceivableTitlesCursorError) {
+          throw new ValidationError(error.message, {
+            httpStatus: 400,
+            details: [{ field: 'cursor', issue: 'invalid_value' }],
+          });
+        }
+        throw error;
+      }
+      return toDashboardReceivableTitlesResponse(titles, input.limit);
     },
 
     async getPayableStockDetails(auth, monthKey, costCenterId = null, categoryId = null) {
@@ -936,6 +984,13 @@ function requireExpectedReceivableDetails(
     );
   }
   return deps.expectedReceivableDetails;
+}
+
+function requireReceivableTitles(deps: DashboardOverviewFacadeDependencies): ReceivableTitlesService {
+  if (!deps.receivableTitles) {
+    throw new Error('ReceivableTitlesService é obrigatório para receivables/titles.');
+  }
+  return deps.receivableTitles;
 }
 
 function requireExpectedPayableDetails(

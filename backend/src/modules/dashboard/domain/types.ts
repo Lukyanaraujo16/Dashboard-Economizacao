@@ -562,6 +562,61 @@ export type DashboardPayableStockDetailsResponse = {
   readonly items: readonly DashboardPayableStockDetailItem[];
 };
 
+/** GET /dashboard/receivables/titles — títulos que compõem "A receber" (month) ou "Vencido agora" (overdue_global). */
+export type DashboardReceivableTitleItem = {
+  readonly id: string;
+  readonly externalId: string;
+  readonly customerName: string | null;
+  readonly description: string | null;
+  readonly dueDate: string;
+  readonly situation: DashboardInstallmentStockSituation;
+  readonly overdueDays: number | null;
+  /** Valor original do título (inteiro). */
+  readonly total: string;
+  /** Valor já pago do título (inteiro). */
+  readonly paid: string;
+  /** Saldo no recorte: unpaid do título ou parte do centro de custo (ver amountBasis). */
+  readonly unpaid: string;
+  readonly partiallyPaid: boolean;
+  readonly categoryNames: readonly string[];
+};
+
+export type DashboardReceivableTitlesSituationSummary = {
+  readonly count: number;
+  readonly amount: string;
+};
+
+export type DashboardReceivableTitlesResponse = {
+  readonly today: string;
+  readonly scope: 'month' | 'overdue_global';
+  readonly monthKey: string | null;
+  readonly available: boolean;
+  readonly amountBasis: 'INSTALLMENT' | 'COST_CENTER_SHARE';
+  readonly summary: {
+    readonly count: number;
+    readonly amount: string;
+    readonly overdue: DashboardReceivableTitlesSituationSummary;
+    readonly dueToday: DashboardReceivableTitlesSituationSummary;
+    readonly upcoming: DashboardReceivableTitlesSituationSummary;
+  } | null;
+  readonly filtered: { readonly count: number; readonly amount: string } | null;
+  readonly reconciliation: {
+    readonly indicator: 'RECEIVABLE_OPEN_STOCK_MONTH' | 'RECEIVABLE_OVERDUE_GLOBAL';
+    readonly indicatorAmount: string;
+    readonly listedAmount: string;
+    readonly matches: boolean;
+    readonly delinquencyRate: 'EQUIVALENT' | 'NOT_PROVEN' | 'NOT_APPLICABLE' | null;
+  } | null;
+  readonly sort: 'dueDate' | 'overdueDays' | 'unpaid' | 'customer';
+  readonly order: 'asc' | 'desc';
+  readonly data: readonly DashboardReceivableTitleItem[];
+  readonly pagination: {
+    readonly limit: number;
+    readonly nextCursor: string | null;
+    readonly hasMore: boolean;
+  };
+};
+
 /** GET /dashboard/cash-realized/details — detalhe lazy de baixas por categoryKey (12-B). */
 export type DashboardCashRealizedDetailItem = {
   readonly settlementExternalId: string;

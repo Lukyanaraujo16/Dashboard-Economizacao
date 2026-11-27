@@ -17,6 +17,7 @@ import { parseDashboardMonth } from './parse-dashboard-month.js';
 import { parseDashboardRevenueGoalBody } from './parse-dashboard-revenue-goal-body.js';
 import { parseDashboardExpenseCeilingBody } from './parse-dashboard-expense-ceiling-body.js';
 import { parseDashboardSituationQuery } from './parse-dashboard-situation-query.js';
+import { parseDashboardReceivableTitlesQuery } from './parse-dashboard-receivable-titles-query.js';
 import { parseDashboardUpcomingDays } from './parse-dashboard-upcoming-days.js';
 import { parseCashExpectedHorizonQuery } from './parse-cash-expected-horizon-query.js';
 import {
@@ -330,6 +331,29 @@ export async function registerDashboardOverviewRoutes(app: FastifyInstance): Pro
         costCenterId,
         categoryId,
       );
+      return reply.status(200).header('Cache-Control', 'private, no-store').send(body);
+    },
+  );
+
+  app.get(
+    '/dashboard/receivables/titles',
+    { preHandler: requireAuthentication },
+    async (request, reply) => {
+      const auth = request.auth;
+      if (!auth) {
+        throw new UnauthenticatedError();
+      }
+      assertNoTenantIdQuery(request.query);
+      const titlesQuery = parseDashboardReceivableTitlesQuery(request.query);
+      const monthKey = parseDashboardMonth(request.query);
+      const costCenterId = parseDashboardCostCenterQuery(request.query);
+      const categoryId = parseDashboardCategoryQuery(request.query);
+      const body = await dashboard.getReceivableTitles(auth, {
+        ...titlesQuery,
+        monthKey,
+        costCenterId,
+        categoryId,
+      });
       return reply.status(200).header('Cache-Control', 'private, no-store').send(body);
     },
   );

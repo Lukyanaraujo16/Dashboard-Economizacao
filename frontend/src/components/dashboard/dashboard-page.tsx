@@ -93,6 +93,7 @@ import { CashCategoryDrilldown } from './cash-category-drilldown';
 import { CashRealizedCategoryPanel } from './cash-realized-category-panel';
 import { ExpectedDueDayPanel } from './expected-due-day-panel';
 import { expectedDueDayChartAmount } from './expected-due-day-drilldown';
+import { ReceivableTitlesPanel } from './receivable-titles-panel';
 import { ExpectedReceivableDetailsPanel } from './expected-receivable-details-panel';
 import { ExpectedPayableDetailsPanel } from './expected-payable-details-panel';
 import {
@@ -2579,6 +2580,14 @@ export function DashboardPage() {
                 )}
               />
             ) : null}
+            <ReceivableTitlesPanel
+              key={`receivable|${operationalTenantId ?? ''}|${selectedMonthKey}|${selectedCostCenterId ?? ''}|${selectedCategoryId ?? ''}`}
+              scope="month"
+              monthKey={selectedMonthKey}
+              costCenterId={selectedCostCenterId}
+              categoryId={selectedCategoryId}
+              lastSuccessfulSyncAt={lastSyncAt}
+            />
           </div>
         </WidgetExpandDialog>
       ) : null}
@@ -2902,9 +2911,14 @@ export function DashboardPage() {
                 Nenhum valor a receber vencido no momento.
               </p>
             ) : null}
-            <p className={styles.expandLabel}>
-              Lista de títulos vencidos ainda não disponível neste detalhe analítico.
-            </p>
+            <ReceivableTitlesPanel
+              key={`overdue|${operationalTenantId ?? ''}|${selectedCostCenterId ?? ''}|${selectedCategoryId ?? ''}`}
+              scope="overdue_global"
+              monthKey={null}
+              costCenterId={selectedCostCenterId}
+              categoryId={selectedCategoryId}
+              lastSuccessfulSyncAt={lastSyncAt}
+            />
           </div>
         </WidgetExpandDialog>
       ) : null}

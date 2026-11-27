@@ -1027,3 +1027,68 @@ F12-D (25/08/2026): o Relatório de Despesas chama o mesmo
 `getMonthlyCompetenceExpenses`; HTTP mapeia `received` interno → `paid`.
 Cash split mensal indisponível propaga `costCenterCashSplit: false` e
 nulos para o intervalo — não somar paid/outstanding silenciosamente.
+
+⸻
+
+22. Detalhamento de títulos a receber (Marco D1)
+
+Registrado em 12/11/2026. Nenhuma fórmula nova: a listagem expõe os
+títulos que os seletores oficiais já usam para os indicadores.
+
+Endpoint: `GET /dashboard/receivables/titles` (contrato em `09.6-api.md`).
+
+Dois recortes, que NÃO se misturam:
+
+A. `scope=month` — card "A receber" (`stock.receivables.open`)
+   Seletor: `selectPendingStockInstallments`.
+   Título: status IN (OPEN, OVERDUE, PARTIALLY_PAID), lifecycle ACTIVE,
+   saldo > 0, `dueDate` no mês civil selecionado (America/Sao_Paulo).
+   Inclui vencidos DO MÊS; vencidos de meses anteriores ficam fora.
+   Situação derivada de datas (§3): OVERDUE (`dueDate < hoje`),
+   DUE_TODAY (`dueDate == hoje`), UPCOMING.
+   Soma da listagem = `stock.receivables.open`; somas por situação =
+   `stock.receivables.overdue | dueToday | upcoming`.
+
+B. `scope=overdue_global` — "Vencido agora" (`overdue.receivables`)
+   Seletor: `accumulateReceivableOverdue` (§3, D1).
+   Carteira global: qualquer mês de vencimento, `dueDate < hoje`.
+   O mês do card não altera o recorte (D2).
+   Soma da listagem = `overdue.receivables`.
+
+Regras comuns:
+* RENEGOTIATED, LOST, PAID, UNKNOWN e lifecycle DELETED nunca aparecem (D3, §13.3).
+* PARTIALLY_PAID aparece com o saldo residual; `total` e `paid` do título
+  são exibidos como informação, sem recalcular nada.
+* Categoria e centro de custo: mesmos filtros e mesmo split
+  (`deriveInstallmentCostCenterCashSplit`) dos indicadores. Com centro de
+  custo, o saldo é a parte do centro; `total`/`paid` são do título inteiro.
+* Disponibilidade: quando o indicador vem null (split UNAVAILABLE em
+  recebíveis OU pagáveis, acoplamento de `monthly-cash-flow`), a listagem
+  responde `available=false` e não lista títulos.
+* Totais (`summary`) são do recorte inteiro, antes de busca, filtro de
+  situação e paginação; `filtered` reflete busca/situação.
+* Sem as-of: "hoje" é sempre o dia civil corrente em São Paulo.
+
+22.1 Divergência preexistente — Taxa D1 com centro de custo e pagamento parcial
+
+Registrada em 12/11/2026. Fórmula da Taxa D1 PRESERVADA; nada foi alterado.
+
+Com filtro de centro de custo, `/dashboard/overview` calcula a taxa a partir de
+`toAllocationExposureInstallments`, que usa o VALOR ALOCADO do centro como
+`unpaid`, inclusive em título parcialmente pago. Já "Vencido agora" e a
+listagem usam o split oficial (`deriveInstallmentCostCenterCashSplit`):
+título integral no centro → saldo residual; multi-centro com pagamento
+parcial → UNAVAILABLE.
+
+Consequência: com centro de custo, o numerador da Taxa D1 pode diferir de
+"Vencido agora" e da soma listada. Exemplo: título de 1000, pago 400, 100%
+no centro → listagem 600; numerador da taxa 1000.
+
+Tratamento na listagem (`reconciliation.delinquencyRate`):
+* EQUIVALENT — sem centro de custo e sem categoria; ou centro de custo em que
+  todo título ativo vencido tem pagamento zero e alocação igual ao saldo listado;
+* NOT_PROVEN — centro de custo com pagamento parcial ou alocação ≠ saldo listado.
+  A interface avisa e não afirma correspondência com a taxa;
+* NOT_APPLICABLE — filtro de categoria (a taxa não aceita categoria).
+
+Correção da fórmula exige decisão e homologação próprias (fora do Marco D1).
