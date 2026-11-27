@@ -1,4 +1,10 @@
 import type { IaProviderRegistry } from '../../../infrastructure/ai/ia-provider-registry.js';
+import type { AdvisorContextBlock } from '../domain/context-blocks.js';
+import {
+  formatCompanyMemoryBlock,
+  type AdvisorCompanyMemoryRecord,
+  type AdvisorCompanyMemoryStore,
+} from '../domain/advisor-company-memory.js';
 import {
   stripAdvisorAgentScopeNotes,
   summarizeAdvisorAgentScope,
@@ -286,7 +292,11 @@ export type SendAdvisorMessageDependencies = {
    * Modo agente (ADR-051): presente = o LLM conduz a conversa com histórico real e tools
    * oficiais; o pipeline determinístico legado não roda. Ausente = pipeline legado.
    */
-  readonly agent?: { readonly tools: AdvisorAnalyticalToolExecutor };
+  readonly agent?: {
+    readonly tools: AdvisorAnalyticalToolExecutor;
+    /** Memória da empresa (ADR-053). Ausente = sem bloco COMPANY_MEMORY. */
+    readonly companyMemory?: Pick<AdvisorCompanyMemoryStore, 'list'>;
+  };
 };
 
 /**
@@ -1943,6 +1953,21 @@ type RecordAdvisorTrail = (input: {
 }) => Promise<AnalyticalOutcome>;
 
 /** Turno no modo agente: contexto oficial + histórico real + loop de tools. */
+/** COMPANY_MEMORY entra logo antes da pergunta atual. */
+function withCompanyMemory(
+  blocks: readonly AdvisorContextBlock[],
+  memory: readonly AdvisorCompanyMemoryRecord[] | null,
+): AdvisorContextBlock[] {
+  if (memory === null) {
+    return [...blocks];
+  }
+  const block = formatCompanyMemoryBlock(memory);
+  const questionIndex = blocks.findIndex((item) => item.type === 'USER_QUESTION');
+  return questionIndex === -1
+    ? [...blocks, block]
+    : [...blocks.slice(0, questionIndex), block, ...blocks.slice(questionIndex)];
+}
+
 async function answerWithAdvisorAgent(input: {
   readonly deps: SendAdvisorMessageDependencies;
   readonly agentTools: AdvisorAnalyticalToolExecutor;
@@ -1971,7 +1996,7 @@ async function answerWithAdvisorAgent(input: {
       consultantName: input.consultantName ?? undefined,
     });
 
-  const [built, messages, scopeByConsultantMessageId] = await Promise.all([
+  const [built, messages, scopeByConsultantMessageId, companyMemory] = await Promise.all([
     deps.context.build({
       tenantId,
       userId: input.userId,
@@ -1985,6 +2010,8 @@ async function answerWithAdvisorAgent(input: {
     deps.conversations.listMessages(tenantId, input.conversationId),
     deps.analyticalResults?.findScopeSummariesByConversation?.(tenantId, input.conversationId) ??
       new Map<string, string>(),
+    // Memória indisponível não derruba a resposta.
+    deps.agent?.companyMemory?.list(tenantId).catch(() => null) ?? Promise.resolve(null),
   ]);
   const conversation = buildAdvisorAgentConversation({
     tenantId,
@@ -2002,9 +2029,12 @@ async function answerWithAdvisorAgent(input: {
             .map((turn) => turn.content),
         })
       : built;
-  const blocks = buildAdvisorAgentBlocks(withDocuments.blocks, agentInstructions(built.monthKey), {
-    keepMonthFacts: built.monthKey === currentMonthKey,
-  });
+  const blocks = withCompanyMemory(
+    buildAdvisorAgentBlocks(withDocuments.blocks, agentInstructions(built.monthKey), {
+      keepMonthFacts: built.monthKey === currentMonthKey,
+    }),
+    companyMemory,
+  );
 
   let run = await deps.runs.createRun(tenantId, {
     userId: input.userId,

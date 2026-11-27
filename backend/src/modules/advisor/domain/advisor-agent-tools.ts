@@ -1,5 +1,7 @@
-import type { Prisma } from '../../../generated/prisma/client.js';
-import { isValidMonthKey, shiftCivilMonthKey } from '../../analytics/domain/civil-calendar.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+import { civilTodayInSaoPaulo } from '../../analytics/domain/analytical-timezone.js';
+import { civilMonthKey, isValidMonthKey, shiftCivilMonthKey } from '../../analytics/domain/civil-calendar.js';
+import type { OfficialBankBalanceBase } from '../../analytics/domain/projected-bank-balance.js';
 import { monthlyBilling, monthlyExpenses } from '../../analytics/domain/monthly-cash-flow.js';
 import type {
   MonthlyCashFlow,
@@ -29,6 +31,13 @@ export const AGENT_MONTH_SERIES_TOOL_NAME = 'financial_month_series';
 export const AGENT_CURRENT_POSITION_TOOL_NAME = 'current_financial_position';
 export const AGENT_LIST_COST_CENTERS_TOOL_NAME = 'list_cost_centers';
 export const AGENT_BILLING_COST_CENTER_TOOL_NAME = 'billing_by_cost_center';
+export const AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME = 'billing_cost_center_ranking';
+export const AGENT_CONSULTANT_INDICATORS_TOOL_NAME = 'consultant_indicators';
+
+/** Teto de centros consultados em uma chamada de ranking (cada centro = 1 fluxo mensal). */
+export const AGENT_RANKING_MAX_COST_CENTERS = 40;
+const RANKING_CONCURRENCY = 5;
+const INDICATOR_WINDOWS = [3, 6, 12] as const;
 
 export const AGENT_SERIES_MAX_MONTHS = 24;
 const CATEGORY_TOP_N = 8;
@@ -92,12 +101,40 @@ export const AGENT_EXTRA_TOOLS: readonly AdvisorAnalyticalToolDefinition[] = [
       },
     },
   },
+  {
+    name: AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME,
+    description:
+      'Faturamento oficial de TODOS os centros de custo ativos em um mês, do maior para o menor, com a participação de cada um e o faturamento da empresa inteira. Use para "quanto faturou cada unidade/filial/empresa/área", ranking ou comparação entre centros.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['monthKey'],
+      properties: { monthKey: MONTH_KEY_SCHEMA },
+    },
+  },
+  {
+    name: AGENT_CONSULTANT_INDICATORS_TOOL_NAME,
+    description:
+      'Indicadores de consultor da empresa inteira: médias mensais oficiais (faturamento, despesas, entradas, saídas, resultado de caixa) dos últimos N meses FECHADOS (sem o mês corrente), diferença média faturamento − despesas (não é lucro), saldo bancário oficial mais recente e fôlego de caixa em meses (saldo ÷ média de saídas realizadas). Também compara o último mês fechado com a média. Use para saúde financeira, "como estou?", e para avaliar custos novos.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        months: { type: 'integer', enum: [...INDICATOR_WINDOWS], description: 'Janela de meses fechados. Padrão 6.' },
+      },
+    },
+  },
 ];
 
 export type AdvisorAgentToolDependencies = {
   readonly cashFlow: Pick<MonthlyCashFlowService, 'getMonthlyCashFlow'>;
   readonly analytics: Pick<AnalyticsService, 'getFinancialStockSnapshot'>;
   readonly costCenters: Pick<CostCenterReadRepository, 'listByTenant'>;
+  /** Último saldo bancário oficial consolidado (snapshots Conta Azul). Ausente = indisponível. */
+  readonly bankBalance?: (input: {
+    readonly tenantId: string;
+    readonly now: Date;
+  }) => Promise<OfficialBankBalanceBase | null>;
 };
 
 function amount(value: Prisma.Decimal | null | undefined): string | null {
@@ -139,6 +176,125 @@ export function summarizeAgentMonth(flow: MonthlyCashFlow, withCategories: boole
           topRealizedOutflowCategories: topCategories(flow.realizedByCategory.outflows),
         }
       : {}),
+  };
+}
+
+async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < items.length; start += limit) {
+    results.push(...(await Promise.all(items.slice(start, start + limit).map(run))));
+  }
+  return results;
+}
+
+function share(part: Prisma.Decimal, total: Prisma.Decimal | null): string | null {
+  return total === null || total.isZero() ? null : part.div(total).mul(100).toDecimalPlaces(1).toString();
+}
+
+/** Faturamento oficial por centro ativo (mesma regra de billing_by_cost_center: monthlyBilling + split por centro). */
+export async function buildBillingCostCenterRanking(input: {
+  readonly tenantId: string;
+  readonly monthKey: string;
+  readonly now?: Date;
+  readonly deps: Pick<AdvisorAgentToolDependencies, 'cashFlow' | 'costCenters'>;
+}) {
+  const { tenantId, monthKey, now, deps } = input;
+  const active = (await deps.costCenters.listByTenant(tenantId)).filter((row) => row.active);
+  const centers = active.slice(0, AGENT_RANKING_MAX_COST_CENTERS);
+  const [companyFlow, rows] = await Promise.all([
+    deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now }),
+    mapLimited(centers, RANKING_CONCURRENCY, async (center) => {
+      const flow = await deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now, costCenterId: center.id });
+      const billing = monthlyBilling(flow);
+      return { name: center.name, billing: billing !== null && flow.costCenterCashSplit ? billing : null };
+    }),
+  ]);
+  const companyBilling = monthlyBilling(companyFlow);
+  const ranked = [...rows].sort((left, right) => {
+    if (left.billing === null || right.billing === null) {
+      return left.billing === null ? (right.billing === null ? 0 : 1) : -1;
+    }
+    return right.billing.comparedTo(left.billing);
+  });
+  return {
+    status: 'OK',
+    monthKey,
+    companyBilling: amount(companyBilling),
+    costCenters: ranked.map((row) => ({
+      name: row.name,
+      billing: amount(row.billing),
+      shareOfCompany: row.billing === null ? null : share(row.billing, companyBilling),
+    })),
+    omittedCostCenters: active.length - centers.length,
+    note: 'Valores null = faturamento do centro indisponível (nunca zero). A soma dos centros pode diferir do total da empresa por lançamentos sem centro ou rateados.',
+  };
+}
+
+function average(values: readonly (Prisma.Decimal | null)[]): { value: Prisma.Decimal | null; months: number } {
+  const present = values.filter((value): value is Prisma.Decimal => value !== null);
+  if (present.length === 0) {
+    return { value: null, months: 0 };
+  }
+  const sum = present.reduce((acc, value) => acc.add(value), new Prisma.Decimal(0));
+  return { value: sum.div(present.length).toDecimalPlaces(2), months: present.length };
+}
+
+/** Indicadores do consultor: médias de meses fechados + saldo oficial + fôlego (ADR-053). */
+export async function buildConsultantIndicators(input: {
+  readonly tenantId: string;
+  readonly months: number;
+  readonly now?: Date;
+  readonly deps: Pick<AdvisorAgentToolDependencies, 'cashFlow' | 'bankBalance'>;
+}) {
+  const { tenantId, months, deps } = input;
+  const now = input.now ?? new Date();
+  const currentMonthKey = civilMonthKey(civilTodayInSaoPaulo(now));
+  const keys = Array.from({ length: months }, (_, index) => shiftCivilMonthKey(currentMonthKey, index - months));
+  const [flows, balance] = await Promise.all([
+    Promise.all(keys.map((monthKey) => deps.cashFlow.getMonthlyCashFlow({ tenantId, monthKey, now }))),
+    deps.bankBalance === undefined ? Promise.resolve(null) : deps.bankBalance({ tenantId, now }).catch(() => null),
+  ]);
+  const billing = average(flows.map((flow) => monthlyBilling(flow)));
+  const expenses = average(flows.map((flow) => monthlyExpenses(flow)));
+  const inflows = average(flows.map((flow) => flow.realized.inflows));
+  const outflows = average(flows.map((flow) => flow.realized.outflows));
+  const cashResult = average(flows.map((flow) => flow.realized.result));
+  const lastFlow = flows[flows.length - 1];
+  const lastBilling = lastFlow === undefined ? null : monthlyBilling(lastFlow);
+  const runway =
+    balance !== null && outflows.value !== null && outflows.value.greaterThan(0)
+      ? balance.balance.div(outflows.value).toDecimalPlaces(1).toString()
+      : null;
+  return {
+    status: 'OK',
+    window: { fromMonthKey: keys[0], toMonthKey: keys[keys.length - 1], closedMonths: months },
+    averages: {
+      billing: amount(billing.value),
+      expenses: amount(expenses.value),
+      realizedInflows: amount(inflows.value),
+      realizedOutflows: amount(outflows.value),
+      cashResult: amount(cashResult.value),
+      billingMinusExpenses:
+        billing.value !== null && expenses.value !== null ? amount(billing.value.sub(expenses.value)) : null,
+      monthsWithData: Math.min(billing.months, expenses.months),
+    },
+    lastClosedMonth: {
+      monthKey: keys[keys.length - 1],
+      billing: amount(lastBilling),
+      billingVsAveragePercent:
+        lastBilling !== null && billing.value !== null && !billing.value.isZero()
+          ? lastBilling.sub(billing.value).div(billing.value).mul(100).toDecimalPlaces(1).toString()
+          : null,
+    },
+    bankBalance:
+      balance === null
+        ? null
+        : { date: balance.date.toISOString().slice(0, 10), balance: balance.balance.toString(), coverage: balance.coverage },
+    cashRunwayMonths: runway,
+    notes: [
+      'billingMinusExpenses e cashResult NÃO são lucro.',
+      'cashRunwayMonths = saldo bancário oficial ÷ média mensal de saídas realizadas; null = indisponível.',
+    ],
   };
 }
 
@@ -222,6 +378,17 @@ export function createAdvisorAgentToolExecutor(input: {
             costCenters: rows.map((row) => ({ name: row.name, code: row.code, active: row.active })),
           };
           cardinality = rows.length;
+        } else if (call.name === AGENT_BILLING_COST_CENTER_RANKING_TOOL_NAME) {
+          const monthKey = readMonthKey(args.monthKey, 'monthKey');
+          const ranking = await buildBillingCostCenterRanking({ tenantId, monthKey, now: request.now, deps });
+          payload = ranking;
+          cardinality = ranking.costCenters.length;
+        } else if (call.name === AGENT_CONSULTANT_INDICATORS_TOOL_NAME) {
+          const months = args.months === undefined ? 6 : args.months;
+          if (!(INDICATOR_WINDOWS as readonly unknown[]).includes(months)) {
+            throw new AgentToolInputError('months deve ser 3, 6 ou 12.');
+          }
+          payload = await buildConsultantIndicators({ tenantId, months: months as number, now: request.now, deps });
         } else {
           const costCenterQuery = readText(args.costCenterQuery, 'costCenterQuery');
           const monthKey = readMonthKey(args.monthKey, 'monthKey');

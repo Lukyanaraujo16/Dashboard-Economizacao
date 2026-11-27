@@ -13,7 +13,12 @@ import { createAdvisorAgentToolExecutor } from '../src/modules/advisor/domain/ad
 import {
   createAdvisorDashboardToolExecutor,
   listAdvisorDashboardToolDefinitions,
+  summarizeMonthExpensesByCategory,
 } from '../src/modules/advisor/domain/advisor-dashboard-tools.js';
+import type {
+  DashboardExpectedPayableDetailsResponse,
+  DashboardMonthlyCashFlowResponse,
+} from '../src/modules/dashboard/domain/types.js';
 import { buildAdvisorAgentInstructions } from '../src/modules/advisor/domain/advisor-agent-instructions.js';
 import { AI_PROVIDER_MODEL_CATALOG } from '../src/modules/advisor/domain/ai-provider-models.js';
 import type { ConsultantSettingsView } from '../src/modules/advisor/domain/effective-consultant-config.js';
@@ -32,6 +37,10 @@ import {
   summarizeAdvisorAgentScope,
 } from '../src/modules/advisor/domain/advisor-agent-scope-summary.js';
 import type { MonthlyCashFlow } from '../src/modules/analytics/domain/types.js';
+import {
+  createAdvisorCompanyMemoryToolExecutor,
+  type AdvisorCompanyMemoryStore,
+} from '../src/modules/advisor/domain/advisor-company-memory.js';
 
 const NOW = new Date('2026-11-04T15:00:00.000Z');
 const d = (value: string) => new Prisma.Decimal(value);
@@ -105,6 +114,7 @@ function createHarness(
   provider: IaProvider,
   seenTenants: string[],
   settingsOverrides: Partial<ConsultantSettingsView> = {},
+  companyMemory?: Pick<AdvisorCompanyMemoryStore, 'list'>,
 ) {
   const messages: AiMessageRecord[] = [];
   // Trilha em memória: guarda o scopeSummary por resposta, como ai_analytical_results.
@@ -193,7 +203,7 @@ function createHarness(
       anthropic: createFakeIaProvider({ id: 'ANTHROPIC' }),
     }),
     rateLimiter: createAllowAllConsultantRateLimiter(),
-    agent: { tools: agentTools(seenTenants) },
+    agent: { tools: agentTools(seenTenants), ...(companyMemory ? { companyMemory } : {}) },
     analyticalResults: {
       async record(_tenantId, input) {
         if (input.consultantMessageId && input.scopeSummary) {
@@ -687,5 +697,270 @@ describe('tom de consultor humano', () => {
     expect(text).not.toMatch(/nada de asteriscos, negrito/);
     // a regra genérica de "assuma a interpretação" não vale para decisões
     expect(text).toMatch(/Perguntas de DECISÃO seguem a seção POSTURA DE CONSULTOR/);
+  });
+});
+
+describe('consultor — faturamento de todos os centros de custo', () => {
+  const byCenter: Record<string, MonthlyCashFlow> = {
+    'cc-1': flow('2026-11', '100', '0'),
+    'cc-2': flow('2026-11', '300', '0'),
+    'cc-3': { ...flow('2026-11', '50', '0'), costCenterCashSplit: false } as MonthlyCashFlow,
+  };
+  const tools = createAdvisorAgentToolExecutor({
+    deps: {
+      cashFlow: {
+        async getMonthlyCashFlow({ costCenterId }) {
+          return costCenterId === undefined ? flow('2026-11', '400', '0') : byCenter[costCenterId]!;
+        },
+      },
+      analytics: { getFinancialStockSnapshot: async () => { throw new Error('não usado'); } },
+      costCenters: {
+        async listByTenant() {
+          return [
+            { id: 'cc-1', name: 'Jacaraípe', code: null, active: true },
+            { id: 'cc-2', name: 'Vitória', code: null, active: true },
+            { id: 'cc-3', name: 'Serra', code: null, active: true },
+            { id: 'cc-4', name: 'Antiga', code: null, active: false },
+          ];
+        },
+      },
+    },
+  });
+
+  it('ranking do maior para o menor, com participação; indisponível fica null e vai para o fim', async () => {
+    const result = await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'r1', name: 'billing_cost_center_ranking', arguments: { monthKey: '2026-11' } },
+      now: NOW,
+    });
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(result.content);
+    expect(body.companyBilling).toBe('400');
+    expect(body.costCenters).toEqual([
+      { name: 'Vitória', billing: '300', shareOfCompany: '75' },
+      { name: 'Jacaraípe', billing: '100', shareOfCompany: '25' },
+      { name: 'Serra', billing: null, shareOfCompany: null },
+    ]);
+  });
+});
+
+describe('consultor — indicadores', () => {
+  function indicatorTools(balance: string | null) {
+    return createAdvisorAgentToolExecutor({
+      deps: {
+        cashFlow: {
+          async getMonthlyCashFlow({ monthKey }) {
+            return FLOWS[monthKey ?? ''] ?? flow(monthKey ?? '2026-01', '0', '0');
+          },
+        },
+        analytics: { getFinancialStockSnapshot: async () => { throw new Error('não usado'); } },
+        costCenters: { listByTenant: async () => [] },
+        bankBalance: async () =>
+          balance === null
+            ? null
+            : { date: new Date('2026-11-03T00:00:00.000Z'), balance: d(balance), coverage: 'available' as const },
+      },
+    });
+  }
+
+  it('médias dos meses fechados (sem o corrente), saldo oficial e fôlego de caixa', async () => {
+    const result = await indicatorTools('1000').execute({
+      tenantId: 'tenant-a',
+      call: { id: 'i1', name: 'consultant_indicators', arguments: { months: 3 } },
+      now: NOW,
+    });
+    const body = JSON.parse(result.content);
+    expect(body.window).toEqual({ fromMonthKey: '2026-08', toMonthKey: '2026-10', closedMonths: 3 });
+    // agosto 1.000.000; setembro e outubro 0 → média 333.333,33
+    expect(body.averages.billing).toBe('333333.33');
+    expect(body.averages.realizedOutflows).toBe('100');
+    expect(body.cashRunwayMonths).toBe('10');
+    expect(body.lastClosedMonth).toEqual({ monthKey: '2026-10', billing: '0', billingVsAveragePercent: '-100' });
+    expect(body.notes.join(' ')).toMatch(/NÃO são lucro/);
+  });
+
+  it('sem saldo oficial o fôlego fica null; janela inválida volta erro para o modelo', async () => {
+    const tools = indicatorTools(null);
+    const body = JSON.parse(
+      (await tools.execute({ tenantId: 'tenant-a', call: { id: 'i2', name: 'consultant_indicators', arguments: {} }, now: NOW }))
+        .content,
+    );
+    expect(body.window.closedMonths).toBe(6);
+    expect(body.bankBalance).toBeNull();
+    expect(body.cashRunwayMonths).toBeNull();
+    const invalid = await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'i3', name: 'consultant_indicators', arguments: { months: 4 } },
+      now: NOW,
+    });
+    expect(invalid.ok).toBe(false);
+  });
+});
+
+describe('consultor — memória da empresa', () => {
+  function memoryHarness() {
+    const calls: string[] = [];
+    const store: AdvisorCompanyMemoryStore = {
+      list: async () => [],
+      async add(tenantId, content) {
+        calls.push(`add:${tenantId}:${content}`);
+        return { id: '11111111-1111-4111-8111-111111111111', content, createdAt: NOW };
+      },
+      async remove(tenantId, id) {
+        calls.push(`remove:${tenantId}:${id}`);
+        return true;
+      },
+    };
+    const tools = createAdvisorCompanyMemoryToolExecutor({
+      base: { tools: [], execute: async ({ call }) => ({ id: call.id, name: call.name, ok: true, content: '"base"' }) },
+      store,
+    });
+    return { tools, calls };
+  }
+
+  it('grava fato em uma linha com o tenant do runtime e apaga por id', async () => {
+    const { tools, calls } = memoryHarness();
+    const saved = await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'm1', name: 'remember_company_fact', arguments: { fact: '  Regime:\n Simples Nacional ', tenantId: 'outro' } },
+    });
+    expect(JSON.parse(saved.content)).toMatchObject({ status: 'SAVED' });
+    await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'm2', name: 'forget_company_fact', arguments: { memoryId: '11111111-1111-4111-8111-111111111111' } },
+    });
+    expect(calls).toEqual([
+      'add:tenant-a:Regime: Simples Nacional',
+      'remove:tenant-a:11111111-1111-4111-8111-111111111111',
+    ]);
+  });
+
+  it('rejeita fato vazio/longo e id inválido; outras tools seguem para o executor base', async () => {
+    const { tools, calls } = memoryHarness();
+    const tooLong = await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'm3', name: 'remember_company_fact', arguments: { fact: 'x'.repeat(281) } },
+    });
+    const badId = await tools.execute({
+      tenantId: 'tenant-a',
+      call: { id: 'm4', name: 'forget_company_fact', arguments: { memoryId: "1' OR 1=1" } },
+    });
+    const other = await tools.execute({ tenantId: 'tenant-a', call: { id: 'm5', name: 'x', arguments: {} } });
+    expect([tooLong.ok, badId.ok]).toEqual([false, false]);
+    expect(other.content).toBe('"base"');
+    expect(calls).toEqual([]);
+    expect(tools.tools.map((t) => t.name)).toEqual(['remember_company_fact', 'forget_company_fact']);
+  });
+
+  it('COMPANY_MEMORY entra como dado não confiável logo antes da pergunta', async () => {
+    const { provider, inputs } = scriptedProvider([() => ({ text: 'Certo.', usage })]);
+    const { send } = createHarness(provider, [], {}, {
+      async list(tenantId) {
+        return tenantId === 'tenant-a'
+          ? [{ id: 'mem-1', content: 'Regime tributário: Simples Nacional', createdAt: NOW }]
+          : [];
+      },
+    });
+    await send.execute(ask('posso contratar?'));
+    const types = inputs[0]!.blocks.map((block) => block.type);
+    expect(types.slice(-2)).toEqual(['COMPANY_MEMORY', 'USER_QUESTION']);
+    const memory = inputs[0]!.blocks.find((block) => block.type === 'COMPANY_MEMORY')!;
+    expect(memory.trustLevel).toBe('UNTRUSTED');
+    expect(memory.content).toContain('id=mem-1');
+    expect(memory.content).toContain('Simples Nacional');
+    expect(memory.content).toContain('<<<UNTRUSTED');
+  });
+});
+
+describe('consultor — raciocínio, confirmações e premissas', () => {
+  const text = buildAdvisorAgentInstructions({
+    todayKey: '2026-11-27',
+    currentMonthKey: '2026-11',
+    selectedMonthKey: '2026-11',
+  });
+
+  it('"isso"/"sim" depois de uma oferta executa a oferta, sem repetir', () => {
+    expect(text).toMatch(/execute AGORA exatamente o que você ofereceu/);
+    expect(text).toMatch(/Prefira fazer a oferecer/);
+  });
+
+  it('"cada empresa/unidade" = centros de custo, via ranking', () => {
+    expect(text).toMatch(/"Quanto faturou cada empresa\/unidade\?" = faturamento por centro de custo \(billing_cost_center_ranking\)/);
+  });
+
+  it('toda resposta traz leitura e proatividade; tamanho proporcional; encargos CLT', () => {
+    expect(text).toMatch(/RACIOCÍNIO DE CONSULTOR \(vale para TODA pergunta/);
+    expect(text).toMatch(/Seja proativo/);
+    expect(text).toMatch(/pergunta de dado = 2 a 4 frases/);
+    expect(text).toMatch(/1,4x o salário bruto no Simples Nacional/);
+    expect(text).toMatch(/remember_company_fact/);
+    expect(text).not.toMatch(/até 120 palavras/);
+  });
+});
+
+describe('consultor — despesas do mês por categoria (fecha com o card Despesas)', () => {
+  it('pago (composição oficial) + a pagar no mês agrupado pela categoria do título', () => {
+    const flowDto = {
+      monthKey: '2026-11',
+      monthlyExpenses: '201461.92',
+      realized: { inflows: '218887.85', outflows: '114655.62', result: '104232.23' },
+      realizedByCategory: {
+        inflows: null,
+        outflows: {
+          items: [
+            { kind: 'category', key: 'sal', name: 'Salário', amount: '80000.00', percentage: '70' },
+            { kind: 'category', key: 'alu', name: 'Aluguel', amount: '34655.62', percentage: '30' },
+          ],
+        },
+      },
+    } as unknown as DashboardMonthlyCashFlowResponse;
+    const payables = {
+      available: true,
+      total: '86806.30',
+      items: [
+        { amount: '50000.00', categoryNames: ['Salário'] },
+        { amount: '30000.00', categoryNames: ['Impostos', 'ISS'] },
+        { amount: '6806.30', categoryNames: [] },
+      ],
+    } as unknown as DashboardExpectedPayableDetailsResponse;
+    const body = summarizeMonthExpensesByCategory(flowDto, payables);
+    expect(body.monthlyExpenses).toBe('201461.92');
+    expect(body.byCategory).toEqual([
+      { name: 'Salário', amount: '130000' },
+      { name: 'Aluguel', amount: '34655.62' },
+      { name: 'Mais de uma categoria', amount: '30000' },
+      { name: 'Sem categoria', amount: '6806.3' },
+    ]);
+    expect(body.paid.total).toBe('114655.62');
+    expect(body.toPay.total).toBe('86806.30');
+  });
+
+  it('composição do estoque total avisa que não é a despesa do mês', () => {
+    const tool = listAdvisorDashboardToolDefinitions().find((t) => t.name === 'dashboard_expense_composition')!;
+    expect(tool.description).toMatch(/NÃO é a despesa do mês/);
+  });
+});
+
+describe('consultor — linguagem leiga e mês corrente', () => {
+  const text = buildAdvisorAgentInstructions({
+    todayKey: '2026-11-27',
+    currentMonthKey: '2026-11',
+    selectedMonthKey: '2026-11',
+  });
+
+  it('"despesa" = card Despesas; sem jargão; corrige na hora', () => {
+    expect(text).toMatch(/NUNCA apresente só o que já saiu do caixa como "despesas"/);
+    expect(text).toMatch(/Não use os termos "centro de custo"/);
+    expect(text).toMatch(/"A outra empresa"/);
+    expect(text).toMatch(/já traga o valor certo na mesma resposta/);
+    expect(text).toMatch(/HORIZONTE PADRÃO = MÊS CORRENTE/);
+    expect(text).not.toMatch(/ [—–] /);
+  });
+
+  it('travessão entre palavras vira vírgula; faixas numéricas ficam', () => {
+    expect(normalizeAdvisorAgentMarkdown('Claro — olhando a média de 3–6 meses')).toBe(
+      'Claro, olhando a média de 3–6 meses',
+    );
+    expect(normalizeAdvisorAgentMarkdown('Resumo do mês —\nok')).toBe('Resumo do mês\nok');
   });
 });

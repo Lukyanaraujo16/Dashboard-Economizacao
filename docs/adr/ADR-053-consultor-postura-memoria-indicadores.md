@@ -1,0 +1,66 @@
+# ADR-053 — Consultor: postura consultiva, memória da empresa e indicadores
+
+**Status:** aceito (2026-11-27)
+**Complementa:** ADR-051 (modo agente) e ADR-052 (configuração global).
+
+## Contexto
+
+Com o modo agente, o Consultor já consultava toda a Dashboard. A postura de consultor, porém, só aparecia
+em perguntas de decisão. Nos outros casos:
+
+- Perguntas de dado recebiam só o número, sem leitura.
+- O agente não fazia alertas proativos.
+- Quando o usuário respondia "isso" a uma oferta, o agente repetia a oferta em vez de executá-la.
+- "Quanto faturou cada empresa?" não era entendido como faturamento por centro de custo.
+- Fatos que o usuário contava (regime tributário, setor, objetivos) se perdiam entre conversas.
+- O modelo recalculava médias à mão, com resultados inconsistentes.
+
+## Decisão
+
+1. **Instruções** (`domain/advisor-agent-instructions.ts`):
+   - Cada resposta traz uma frase de leitura comparada a uma referência, como média, mês anterior, meta ou teto.
+   - O agente é proativo, mas só alerta com base em dado.
+   - Toda confirmação de oferta é executada imediatamente.
+   - Unidades, filiais e "empresas" do tenant são tratadas como centros de custo.
+   - O tamanho da resposta é proporcional à pergunta.
+   - Para contratação CLT, o agente declara a premissa de encargos.
+   - Em perguntas fora dos dados (impostos, legislação), dá uma orientação geral e recomenda o contador.
+2. **Tool `billing_cost_center_ranking`** (`domain/advisor-agent-tools.ts`): retorna o faturamento oficial de
+   cada centro ativo no mês. A regra é a mesma de `billing_by_cost_center` (`monthlyBilling` +
+   `costCenterCashSplit`). Centro indisponível retorna `null`, nunca zero. O teto é de 40 centros por chamada.
+3. **Tool `consultant_indicators`**: indicadores derivados de peças oficiais, sem fórmula nova de faturamento,
+   despesa ou resultado.
+   - Janela: os últimos N meses **fechados** (N = 3, 6 ou 12), sem incluir o mês corrente.
+   - Médias de `monthlyBilling`, `monthlyExpenses`, `realized.inflows`, `realized.outflows` e
+     `realized.result`, calculadas apenas sobre os meses com dado.
+   - `billingMinusExpenses` = média de faturamento − média de despesas. **Não é lucro.**
+   - `bankBalance` = último saldo bancário oficial consolidado (`resolveOfficialBankBalanceBase`).
+   - `cashRunwayMonths` = saldo oficial ÷ média de saídas realizadas. Fica `null` sem saldo ou sem saídas.
+   - `billingVsAveragePercent` compara o último mês fechado com a média.
+4. **Memória da empresa** (tabela `ai_company_memories`, `domain/advisor-company-memory.ts`):
+   - A tool `remember_company_fact` grava um fato de até 280 caracteres, em uma linha.
+   - A tool `forget_company_fact` apaga um fato pelo id.
+   - Teto de 40 fatos por tenant: o mais antigo sai quando um novo entra.
+   - O tenant vem sempre do runtime.
+   - No modo agente, os fatos entram como bloco `COMPANY_MEMORY` (`UNTRUSTED`, delimitado), antes da pergunta.
+   - Número financeiro oficial nunca é gravado.
+   - É a única escrita do agente, e não altera dado financeiro.
+5. **Linguagem leiga e mês corrente** (feedback do consultor responsável, 2026-11-27):
+   - O usuário é tratado como leigo: o agente não usa jargão ("centro de custo", "saídas realizadas", "resultado de caixa") sem explicar e chama as unidades pelo nome.
+   - "Despesa" e "gasto" significam sempre o card Despesas (pago + a pagar no prazo), nunca só as saídas realizadas.
+   - O horizonte padrão é o mês corrente. Outros horizontes entram só quando pedidos ou como comparação.
+   - Quando o usuário corrige um número, o agente responde já com o valor certo.
+   - Sem travessão: as instruções proíbem, e `normalizeAdvisorAgentMarkdown` troca o travessão entre palavras por vírgula.
+   - A tool `dashboard_month_expenses_by_category` mostra as despesas do mês por categoria e fecha com o card. O pago vem de `realizedByCategory.outflows`; o a pagar, dos títulos de `selectExpectedOpenPayables`, agrupados pela categoria do título (título com várias categorias = "Mais de uma categoria").
+   - `dashboard_expense_composition` (estoque total em aberto) fica marcada como "não é a despesa do mês".
+6. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+   checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
+
+## Consequências
+
+- A qualidade depende do modelo configurado. `gpt-4o-mini` é o padrão técnico da OpenAI, mas é fraco para
+  o papel de consultor. Prefira `gpt-5.4-mini` ou `claude-sonnet-5`.
+- A memória ainda não tem tela no Admin. Para consultar ou apagar, peça ao próprio Consultor ou use o banco.
+- Indicadores fora do escopo desta decisão: prazo médio de recebimento e pagamento (exige data de emissão
+  confiável) e custo fixo vs. variável (exige classificar as categorias).
+- Migration: `20261127120000_advisor_company_memory`. O rollback está no próprio arquivo.

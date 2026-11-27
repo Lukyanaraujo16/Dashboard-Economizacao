@@ -183,10 +183,13 @@ export async function runAdvisorAgentLoop(input: {
 
 /**
  * Normaliza o markdown para o que o chat renderiza: negrito e listas com hífen ficam;
- * títulos "###" viram linha em negrito e marcadores "* " viram "- " (antes apareciam crus).
+ * títulos "###" viram linha em negrito, marcadores "* " viram "- " e travessão entre palavras vira vírgula.
  */
 export function normalizeAdvisorAgentMarkdown(text: string): string {
   return text
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, (_match, title: string) => `**${title.replace(/\*\*/g, '')}**`)
-    .replace(/^([ \t]*)\*[ \t]+/gm, '$1- ');
+    .replace(/^([ \t]*)\*[ \t]+/gm, '$1- ')
+    // Travessão no meio da frase ("Claro — olhando") vira vírgula; faixas como "3–6" ficam.
+    .replace(/[ \t]+[—–][ \t]+/g, ', ')
+    .replace(/[ \t]*[—–][ \t]*$/gm, '');
 }

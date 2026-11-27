@@ -1,4 +1,9 @@
+import { Prisma } from '../../../generated/prisma/client.js';
 import { ValidationError } from '../../../shared/errors/application-error.js';
+import type {
+  DashboardExpectedPayableDetailsResponse,
+  DashboardMonthlyCashFlowResponse,
+} from '../../dashboard/domain/types.js';
 import type { AuthenticatedRequestContext } from '../../auth/domain/authentication-context.js';
 import type { DashboardOverviewFacade } from '../../dashboard/services/dashboard-overview.facade.js';
 import { parseCashExpectedHorizonQuery } from '../../dashboard/http/parse-cash-expected-horizon-query.js';
@@ -126,15 +131,32 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
   },
   {
     name: 'dashboard_expense_composition',
-    description: 'Composição das despesas por categoria.',
+    description:
+      'Composição por categoria do ESTOQUE TOTAL a pagar em aberto (todos os vencimentos, inclusive meses e anos futuros). NÃO é a despesa do mês: para gastos por categoria use dashboard_month_expenses_by_category.',
     params: ['costCenter'],
     run: (f, a, q) => f.getExpenseComposition(a, parseDashboardCostCenterQuery(q)),
   },
   {
     name: 'dashboard_receivable_composition',
-    description: 'Composição das contas a receber.',
+    description:
+      'Composição por categoria do ESTOQUE TOTAL a receber em aberto (todos os vencimentos). NÃO é o faturamento do mês.',
     params: ['costCenter'],
     run: (f, a, q) => f.getReceivableComposition(a, parseDashboardCostCenterQuery(q)),
+  },
+  {
+    name: 'dashboard_month_expenses_by_category',
+    description:
+      'Despesas do MÊS por categoria, fechando com o card Despesas da Home (pago + a pagar no prazo). Traz o pago por categoria, o a pagar no mês por categoria e o total por categoria. Use para "gastos por categoria", "onde estou gastando", "onde posso economizar".',
+    params: ['month', 'costCenter'],
+    run: async (f, a, q) => {
+      const monthKey = parseDashboardMonth(q);
+      const costCenterId = parseDashboardCostCenterQuery(q);
+      const [flow, payables] = await Promise.all([
+        f.getMonthlyCashFlow(a, monthKey, costCenterId, null),
+        f.getExpectedPayableDetails(a, monthKey, costCenterId, null),
+      ]);
+      return summarizeMonthExpensesByCategory(flow, payables);
+    },
   },
   {
     name: 'dashboard_revenue_goal',
@@ -263,6 +285,62 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
     },
   },
 ];
+
+const MULTIPLE_CATEGORIES = 'Mais de uma categoria';
+const NO_CATEGORY = 'Sem categoria';
+
+type CategoryTotals = Map<string, Prisma.Decimal>;
+
+function addTo(totals: CategoryTotals, name: string, value: Prisma.Decimal): void {
+  totals.set(name, (totals.get(name) ?? new Prisma.Decimal(0)).add(value));
+}
+
+function sortedTotals(totals: CategoryTotals) {
+  return [...totals.entries()]
+    .sort((left, right) => right[1].comparedTo(left[1]))
+    .map(([name, value]) => ({ name, amount: value.toString() }));
+}
+
+/**
+ * Despesas do mês por categoria: pago = composição oficial do realizado (realizedByCategory);
+ * a pagar = títulos previstos no mês agrupados pela categoria do título.
+ */
+export function summarizeMonthExpensesByCategory(
+  flow: DashboardMonthlyCashFlowResponse,
+  payables: DashboardExpectedPayableDetailsResponse,
+) {
+  const paid: CategoryTotals = new Map();
+  for (const item of flow.realizedByCategory.outflows?.items ?? []) {
+    addTo(paid, item.name, new Prisma.Decimal(item.amount));
+  }
+  const toPay: CategoryTotals = new Map();
+  for (const item of payables.available ? payables.items : []) {
+    const name =
+      item.categoryNames.length === 1
+        ? item.categoryNames[0]!
+        : item.categoryNames.length === 0
+          ? NO_CATEGORY
+          : MULTIPLE_CATEGORIES;
+    addTo(toPay, name, new Prisma.Decimal(item.amount));
+  }
+  const combined: CategoryTotals = new Map();
+  for (const [name, value] of [...paid, ...toPay]) {
+    addTo(combined, name, value);
+  }
+  return {
+    status: 'OK',
+    monthKey: flow.monthKey,
+    monthlyExpenses: flow.monthlyExpenses,
+    paid: {
+      total: flow.realized.outflows,
+      available: flow.realizedByCategory.outflows !== null,
+      byCategory: sortedTotals(paid),
+    },
+    toPay: { total: payables.available ? payables.total : null, byCategory: sortedTotals(toPay) },
+    byCategory: sortedTotals(combined),
+    note: 'monthlyExpenses é o card Despesas do mês. Categorias como aplicação financeira, empréstimo ou transferência podem não ser custo operacional.',
+  };
+}
 
 /** Parsers de dia/mês rejeitam chaves extras como tenant; filtros já são validados à parte. */
 function withoutFilters(query: Query): Query {

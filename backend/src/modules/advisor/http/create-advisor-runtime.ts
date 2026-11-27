@@ -48,6 +48,13 @@ import { createAdvisorPayableTitlesService } from '../domain/advisor-payable-tit
 import { createCounterpartyIdentityService } from '../domain/load-counterparty-identity-population.js';
 import { createBuildAdvisorContext } from '../services/build-advisor-context.js';
 import { createAdvisorAgentToolExecutor } from '../domain/advisor-agent-tools.js';
+import { createAdvisorCompanyMemoryToolExecutor } from '../domain/advisor-company-memory.js';
+import { createAdvisorCompanyMemoryRepository } from '../repositories/advisor-company-memory.repository.js';
+import { createContaAzulBalanceSnapshotRepository } from '../../integrations/conta-azul/repositories/balance-snapshot.repository.js';
+import {
+  createCashBalanceHistoryService,
+  resolveOfficialBankBalanceBase,
+} from '../../dashboard/services/cash-balance-history.service.js';
 import { createAdvisorDashboardToolExecutor } from '../domain/advisor-dashboard-tools.js';
 import { buildDashboardOverviewFacade } from '../../dashboard/services/build-dashboard-overview-facade.js';
 import {
@@ -237,12 +244,24 @@ export function createAdvisorRuntime(options: CreateAdvisorRuntimeOptions = {}):
     cashCostCenter,
     payableTitles,
   });
-  const agentTools = createAdvisorDashboardToolExecutor({
-    base: createAdvisorAgentToolExecutor({
-      base: analyticalTools,
-      deps: { cashFlow, analytics, costCenters },
+  const cashBalanceHistory = createCashBalanceHistoryService({
+    snapshots: createContaAzulBalanceSnapshotRepository(prisma),
+  });
+  const companyMemory = createAdvisorCompanyMemoryRepository(prisma);
+  const agentTools = createAdvisorCompanyMemoryToolExecutor({
+    base: createAdvisorDashboardToolExecutor({
+      base: createAdvisorAgentToolExecutor({
+        base: analyticalTools,
+        deps: {
+          cashFlow,
+          analytics,
+          costCenters,
+          bankBalance: (request) => resolveOfficialBankBalanceBase(cashBalanceHistory, request),
+        },
+      }),
+      deps: { facade: buildDashboardOverviewFacade({ prisma }), costCenters, categories },
     }),
-    deps: { facade: buildDashboardOverviewFacade({ prisma }), costCenters, categories },
+    store: companyMemory,
   });
   const context = createBuildAdvisorContext({
     settings,
@@ -294,7 +313,7 @@ export function createAdvisorRuntime(options: CreateAdvisorRuntimeOptions = {}):
         }),
         costCenters,
       },
-      ...((environment.advisorMode ?? 'agent') === 'agent' ? { agent: { tools: agentTools } } : {}),
+      ...((environment.advisorMode ?? 'agent') === 'agent' ? { agent: { tools: agentTools, companyMemory } } : {}),
     });
 
   return {
