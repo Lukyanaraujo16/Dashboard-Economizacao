@@ -1087,7 +1087,7 @@ describe('ADR-052 — contexto do modo agente chega completo ao provider', () =>
     info.mockRestore();
   });
 
-  it('histórico vai como turnos reais (até 20, 4000 chars cada), sem consumir o orçamento do contexto', async () => {
+  it('histórico vai como turnos reais (até 40; 20 recentes inteiros, antigos resumidos), sem consumir o orçamento do contexto', async () => {
     const longHistory = Array.from({ length: 30 }, (_, index) =>
       messageA(index, `turno ${index} ${'x'.repeat(6_000)}`, index % 2 === 0 ? 'USER' : 'CONSULTANT'),
     );
@@ -1104,9 +1104,15 @@ describe('ADR-052 — contexto do modo agente chega completo ao provider', () =>
       currentMessageId: 'atual',
       messages: longHistory,
     });
-    expect(turns).toHaveLength(20);
+    // 30 turnos cabem no limite de 40: os 20 mais recentes inteiros (até 4.000), os 10 antigos resumidos.
+    expect(turns).toHaveLength(30);
     expect(turns.every((turn) => turn.content.length <= ADVISOR_AGENT_HISTORY_TURN_MAX_CHARS)).toBe(true);
-    expect(turns[0]!.content.startsWith('turno 10')).toBe(true);
+    expect(turns[0]!.content.startsWith('turno 0')).toBe(true);
+    expect(turns[0]!.content.endsWith('[resumido]')).toBe(true);
+    expect(turns[0]!.content.length).toBeLessThanOrEqual(600 + ' [resumido]'.length);
+    expect(turns[1]!.content.length).toBeLessThanOrEqual(300 + ' [resumido]'.length);
+    expect(turns[10]!.content.endsWith('[resumido]')).toBe(false);
+    expect(turns[10]!.content).toHaveLength(ADVISOR_AGENT_HISTORY_TURN_MAX_CHARS);
   });
 
   it('acima do orçamento: corta primeiro documento/conhecimento, preserva perfil e registra o corte', async () => {

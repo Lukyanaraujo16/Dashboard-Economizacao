@@ -70,6 +70,8 @@ export type BuildAdvisorContextInput = {
   readonly platformInstructions?: (context: { readonly monthKey: string }) => string;
   /** Blocos que o chamador descarta: saem antes do orçamento para não consumir espaço. */
   readonly omitBlocks?: ReadonlySet<AdvisorContextBlockType>;
+  /** Orçamento de caracteres. Ausente = ADVISOR_CONTEXT_CHAR_BUDGET (legado). */
+  readonly charBudget?: number;
 };
 
 export type BuildAdvisorContextDependencies = {
@@ -314,7 +316,9 @@ export function createBuildAdvisorContext(deps: BuildAdvisorContextDependencies)
           input.omitBlocks === undefined
             ? drafts
             : drafts.filter((draft) => !input.omitBlocks!.has(draft.type)),
+          input.charBudget,
         ),
+        ...(input.charBudget === undefined ? {} : { charBudget: input.charBudget }),
         currentSnapshot:
           safeSnapshot === null ? null : serializeCurrentSnapshotViaUniversal(safeSnapshot),
       };

@@ -84,7 +84,22 @@ em perguntas de decisão. Nos outros casos:
     - O caso real foi "Vale olhar onde essa estrutura está concentrada" → "me mostre" → resposta sobre "precificação". O modelo tirou o tema da base de conhecimento do tenant, sem consultar nenhuma tool.
     - As instruções também proíbem oferecer análises que a Dashboard não tem como entregar e usar COMPANY_MEMORY/TENANT_KNOWLEDGE como pauta.
     - O log `advisor_agent_answered` ganhou os campos `acceptedOffer` e `companyMemoryFacts`.
-11. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+11. **Caso Clinica Life (2026-11-30)**: conversa de 62 mensagens.
+    - **Histórico:** vai até 40 turnos. Os 20 mais recentes vão inteiros. Nos mais antigos, a mensagem do usuário vai com até 600 caracteres e a do consultor com até 300, marcadas `[resumido]`. Antes, a correção "a reserva não é despesa" saía da janela de 20 turnos.
+    - **Detector de repetição:** compara a resposta nova com as 3 últimas respostas, não só com a última. Caso real: o "quero" repetiu a resposta de contratação de dois turnos antes.
+    - **Memória:** correções do usuário sobre como ler os dados dele passam a ser gravadas com `remember_company_fact`.
+    - **Custos:** reserva, aplicação, empréstimo e transferência aparecem separados dos custos operacionais. O total do card não muda.
+    - **Insights:** `dashboard_executive_insights` saiu do agente. Ele usa competência, não aparece na Home e contradizia os cards ("99,8% particulares" contra 85,4% de convênio).
+12. **Base de conhecimento universal** (2026-11-30):
+    - **Fonte:** o documento do consultor responsável, `docs/consultor/base-conhecimento-consultor-empresarial.md`. É o mesmo para todas as empresas, versionado e revisado como código.
+    - **Como chega ao modelo:** o agente recebe o índice das 16 seções na descrição da tool `consult_knowledge_base` e busca a seção por número ou por tema. A busca é lexical, sem acento, com radical. Ele não recebe o documento inteiro, que tem cerca de 36 mil caracteres.
+    - **Prioridade:** a base prevalece sobre o conhecimento geral do modelo e sobre TENANT_KNOWLEDGE.
+    - **Impostos:** são respondidos só com o que está na base. Caso real: o agente afirmou que dividendo "continua isento", contrariando a Lei 15.270/2025, que está na seção 16.
+    - **Orçamento do contexto:** o modo agente passa a usar `ADVISOR_AGENT_CONTEXT_CHAR_BUDGET` (80 mil caracteres). Antes eram 24 mil, e só as instruções ocupavam cerca de 18 mil, então o TENANT_KNOWLEDGE cadastrado por empresa era cortado quase todo.
+    - **Legado:** o pipeline legado continua com 24 mil.
+    - **Se o arquivo faltar:** a tool não é publicada e o log registra `advisor_platform_knowledge_unavailable`.
+    - **Conteúdo, 17 seções:** o MD juntou as duas versões do consultor responsável. A base é o MD original, completado com o "PDF em blocos", que é mais recente: navegação da dash (Realizado × Previsto, horizonte), rotina obrigatória de meta, teto e alertas, receitas a categorizar e a seção 17, Precificação. Os 21 blocos cadastrados por tenant vieram desse PDF.
+13. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
    checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
 
 ## Consequências

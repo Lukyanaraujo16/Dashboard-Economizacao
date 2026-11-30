@@ -1,5 +1,5 @@
 import type { IaProviderRegistry } from '../../../infrastructure/ai/ia-provider-registry.js';
-import type { AdvisorContextBlock } from '../domain/context-blocks.js';
+import { ADVISOR_AGENT_CONTEXT_CHAR_BUDGET, type AdvisorContextBlock } from '../domain/context-blocks.js';
 import {
   formatCompanyMemoryBlock,
   type AdvisorCompanyMemoryRecord,
@@ -2007,6 +2007,7 @@ async function answerWithAdvisorAgent(input: {
       now: input.now,
       platformInstructions: ({ monthKey }) => agentInstructions(monthKey),
       omitBlocks: ADVISOR_AGENT_OMITTED_CONTEXT_BLOCKS,
+      charBudget: ADVISOR_AGENT_CONTEXT_CHAR_BUDGET,
     }),
     deps.conversations.listMessages(tenantId, input.conversationId),
     deps.analyticalResults?.findScopeSummariesByConversation?.(tenantId, input.conversationId) ??

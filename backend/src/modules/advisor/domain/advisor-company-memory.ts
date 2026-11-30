@@ -31,7 +31,7 @@ export const ADVISOR_COMPANY_MEMORY_TOOLS: readonly AdvisorAnalyticalToolDefinit
   {
     name: REMEMBER_COMPANY_FACT_TOOL_NAME,
     description:
-      'Grava um fato duradouro que o usuário contou sobre a empresa ou seus objetivos (ex.: "Regime tributário: Simples Nacional", "Tem 12 funcionários CLT", "Quer abrir uma segunda unidade em 2027"). Uma frase curta. Não grave números do financeiro, perguntas nem dados pessoais sensíveis.',
+      'Grava um fato duradouro que o usuário contou sobre a empresa, seus objetivos ou como ler os dados dele (ex.: "Regime tributário: Simples Nacional", "Tem 12 funcionários CLT", "Quer abrir uma segunda unidade em 2027", "Aplicação Financeira é reserva de emergência, não despesa operacional"). Uma frase curta. Não grave valores do financeiro (eles vêm das tools), perguntas nem dados pessoais sensíveis.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

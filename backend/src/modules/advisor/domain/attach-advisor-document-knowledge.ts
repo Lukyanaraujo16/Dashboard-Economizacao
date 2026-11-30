@@ -47,7 +47,7 @@ export function attachAdvisorDocumentKnowledgeBlock(
 
   return {
     ...built,
-    blocks: applyAdvisorContextCharBudget(drafts),
+    blocks: applyAdvisorContextCharBudget(drafts, built.charBudget),
   };
 }
 

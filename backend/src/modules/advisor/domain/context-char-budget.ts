@@ -48,10 +48,11 @@ function truncateDraft(draft: AdvisorContextBlockDraft, maxLength: number): Advi
  */
 export function applyAdvisorContextCharBudget(
   drafts: readonly AdvisorContextBlockDraft[],
+  budget: number = ADVISOR_CONTEXT_CHAR_BUDGET,
 ): AdvisorContextBlock[] {
   const next = [...drafts];
   let total = contentLength(next);
-  if (total <= ADVISOR_CONTEXT_CHAR_BUDGET) {
+  if (total <= budget) {
     return toBlocks(next);
   }
 
@@ -59,7 +60,7 @@ export function applyAdvisorContextCharBudget(
   const truncated: Array<{ type: AdvisorContextBlockType; before: number; after: number }> = [];
   const truncationOrder = [...ADVISOR_CONTEXT_PRESERVATION_ORDER].reverse();
   for (const type of truncationOrder) {
-    if (total <= ADVISOR_CONTEXT_CHAR_BUDGET) {
+    if (total <= budget) {
       break;
     }
     if (NEVER_TRUNCATE.has(type)) {
@@ -70,7 +71,7 @@ export function applyAdvisorContextCharBudget(
       continue;
     }
     const current = next[index]!;
-    const overflow = total - ADVISOR_CONTEXT_CHAR_BUDGET;
+    const overflow = total - budget;
     const maxLength = Math.max(0, current.content.length - overflow);
     const truncatedDraft = truncateDraft(current, maxLength);
     total = total - current.content.length + truncatedDraft.content.length;
@@ -88,7 +89,7 @@ export function applyAdvisorContextCharBudget(
   console.info(
     JSON.stringify({
       event: 'advisor_context_budget_truncated',
-      budget: ADVISOR_CONTEXT_CHAR_BUDGET,
+      budget,
       totalBefore,
       totalAfter: total,
       truncated,

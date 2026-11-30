@@ -172,13 +172,8 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
     params: ['month', 'costCenter'],
     run: (f, a, q) => f.getExpenseCeiling(a, parseDashboardMonth(q), parseDashboardCostCenterQuery(q)),
   },
-  {
-    name: 'dashboard_executive_insights',
-    description: 'Insights executivos do mês calculados pela Dashboard.',
-    params: ['month', 'situation', ...FILTERS],
-    run: (f, a, q) =>
-      f.getMonthlyExecutiveInsights(a, parseDashboardMonth(q), parseDashboardCostCenterQuery(q), parseDashboardSituationQuery(q), parseDashboardCategoryQuery(q)),
-  },
+  // Insights executivos (getMonthlyExecutiveInsights) não são expostos: usam receita/despesa de competência,
+  // não aparecem na Home e contradiziam os cards de caixa (ex.: "99,8% particulares" com 85,4% convênio).
   {
     name: 'dashboard_expected_receivables',
     description: 'Lista de títulos a receber previstos no mês (cliente, valor, vencimento).',

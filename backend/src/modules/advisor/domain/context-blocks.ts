@@ -56,13 +56,21 @@ export type AdvisorBuiltContext = {
   readonly comparisonMonthKey?: string;
   readonly blocks: readonly AdvisorContextBlock[];
   readonly currentSnapshot?: AdvisorCurrentSnapshotFacts | null;
+  /** Orçamento usado na montagem (anexos posteriores, como DOCUMENT_KNOWLEDGE, reaplicam o mesmo). */
+  readonly charBudget?: number;
 };
 
 /** Default técnico do histórico enviado ao provider. Persistência pode ser maior. */
 export const ADVISOR_HISTORY_MESSAGE_LIMIT = 10;
 
-/** Orçamento simples de caracteres (sem tokenizer de vendor). */
+/** Orçamento simples de caracteres (sem tokenizer de vendor). Pipeline legado. */
 export const ADVISOR_CONTEXT_CHAR_BUDGET = 24_000;
+
+/**
+ * Modo agente: o histórico vai como turnos e os dados vêm por tool, mas as instruções (~18k) somadas
+ * ao conhecimento do tenant passavam de 24k e o TENANT_KNOWLEDGE era cortado quase todo.
+ */
+export const ADVISOR_AGENT_CONTEXT_CHAR_BUDGET = 80_000;
 
 /**
  * Ordem de preservação (primeiro = mais protegido).

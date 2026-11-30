@@ -1192,7 +1192,7 @@ describe('consultor — ofertas entregáveis e sem puxar outro assunto', () => {
       currentMonthKey: '2026-11',
       selectedMonthKey: '2026-11',
     });
-    expect(text).toMatch(/Não ofereça o que depende de dado que a Dashboard não tem \(preço por serviço/);
+    expect(text).toMatch(/só entra quando o usuário pedir esse tema; aí pergunte o dado que falta/);
     expect(text).toMatch(/Não puxe temas que não foram falados/);
   });
 });
@@ -1223,5 +1223,69 @@ describe('consultor — caso de produção 30/11: "me mostre" sem oferta virou "
     ])!;
     expect(block.content).toMatch(/^OFERTA ACEITA/);
     expect(block.content).toContain('abrir as despesas da Digital por categoria');
+  });
+});
+
+describe('consultor — caso de produção: oferta de explicação (reforma tributária) → "quero"', () => {
+  it('a oferta explicativa vira OFERTA ACEITA e o agente responde só o tema dela', () => {
+    const previous =
+      'Com a reforma, a clínica passa a conviver com CBS e IBS no lugar de PIS, Cofins e ISS, numa transição até 2033. Se quiser, eu posso te explicar o que muda especificamente para uma clínica no lucro presumido em linguagem bem simples.';
+    const block = buildAdvisorAgentAcceptedOfferBlock('quero', [
+      { role: 'user', content: 'faturando 200 mil por mês, consigo abrir outra unidade?' },
+      { role: 'assistant', content: 'Sim, faz sentido em termos de capacidade financeira...' },
+      { role: 'user', content: 'e a reforma tributária, o que muda?' },
+      { role: 'assistant', content: previous },
+    ])!;
+    expect(block.type).toBe('TURN_DIRECTIVE');
+    expect(block.content).toContain('o que muda especificamente para uma clínica no lucro presumido em linguagem bem simples');
+    expect(block.content).toMatch(/não perguntas mais antigas da conversa/);
+    expect(block.content).toMatch(/se for uma explicação \(ex\.: tributação\), explique sem números inventados/);
+  });
+});
+
+describe('consultor — caso Clinica Life 30/11: reserva, insights de competência e histórico longo', () => {
+  const text = buildAdvisorAgentInstructions({
+    todayKey: '2026-11-30',
+    currentMonthKey: '2026-11',
+    selectedMonthKey: '2026-11',
+  });
+
+  it('correção do usuário vira memória; reserva/aplicação não é custo a cortar', () => {
+    expect(text).toMatch(/Correções do usuário sobre como ler os dados dele também são fatos duradouros/);
+    expect(text).toMatch(/Nunca sugira "cortar" reserva ou aplicação como se fosse gasto/);
+  });
+
+  it('insights de competência não são tool do agente', () => {
+    expect(listAdvisorDashboardToolDefinitions().map((t) => t.name)).not.toContain('dashboard_executive_insights');
+    expect(text).not.toMatch(/dashboard_executive_insights/);
+  });
+
+  it('repetição de resposta de 2 turnos antes também é detectada', async () => {
+    const hiring =
+      '**Sim, faz sentido, desde que os R$ 200 mil/mês sejam recorrentes.**\n- Faturamento médio: **R$ 182.208,74**\n- Sobra média: **R$ 37.314,81**\n- Saldo hoje: **R$ 248.409,20**';
+    const reform = 'A reforma tributária troca tributos atuais por CBS e IBS. Se quiser, eu posso te explicar o que muda para uma clínica no lucro presumido.';
+    const { provider, inputs } = scriptedProvider([
+      () => ({ text: hiring, usage }),
+      () => ({ text: 'No lucro presumido, a clínica passa a recolher CBS e IBS no lugar de PIS, Cofins e ISS.', usage }),
+    ]);
+    const result = await runAdvisorAgentLoop({
+      tenantId: 'tenant-a',
+      provider: 'OPENAI',
+      model: 'm',
+      blocks: [],
+      conversation: [
+        { role: 'user', content: 'posso contratar uma recepcionista de 3 mil?' },
+        { role: 'assistant', content: hiring },
+        { role: 'user', content: 'o que é a reforma tributaria?' },
+        { role: 'assistant', content: reform },
+        { role: 'user', content: 'quero' },
+      ],
+      resolvedMonthKey: '2026-11',
+      now: NOW,
+      tools: { tools: [], execute: async () => ({ id: '', name: '', ok: false, content: '' }) },
+      generate: (p) => provider.generate(p),
+    });
+    expect(inputs).toHaveLength(2);
+    expect(result.text).toMatch(/CBS e IBS/);
   });
 });

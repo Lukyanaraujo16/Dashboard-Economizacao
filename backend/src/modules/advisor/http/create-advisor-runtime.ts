@@ -49,6 +49,7 @@ import { createCounterpartyIdentityService } from '../domain/load-counterparty-i
 import { createBuildAdvisorContext } from '../services/build-advisor-context.js';
 import { createAdvisorAgentToolExecutor } from '../domain/advisor-agent-tools.js';
 import { createAdvisorCompanyMemoryToolExecutor } from '../domain/advisor-company-memory.js';
+import { createPlatformKnowledgeToolExecutor, loadPlatformKnowledge } from '../domain/platform-knowledge.js';
 import { createAdvisorCompanyMemoryRepository } from '../repositories/advisor-company-memory.repository.js';
 import { createContaAzulBalanceSnapshotRepository } from '../../integrations/conta-azul/repositories/balance-snapshot.repository.js';
 import {
@@ -248,7 +249,9 @@ export function createAdvisorRuntime(options: CreateAdvisorRuntimeOptions = {}):
     snapshots: createContaAzulBalanceSnapshotRepository(prisma),
   });
   const companyMemory = createAdvisorCompanyMemoryRepository(prisma);
-  const agentTools = createAdvisorCompanyMemoryToolExecutor({
+  const agentTools = createPlatformKnowledgeToolExecutor({
+    sections: loadPlatformKnowledge(),
+    base: createAdvisorCompanyMemoryToolExecutor({
     base: createAdvisorDashboardToolExecutor({
       base: createAdvisorAgentToolExecutor({
         base: analyticalTools,
@@ -262,6 +265,7 @@ export function createAdvisorRuntime(options: CreateAdvisorRuntimeOptions = {}):
       deps: { facade: buildDashboardOverviewFacade({ prisma }), costCenters, categories },
     }),
     store: companyMemory,
+  }),
   });
   const context = createBuildAdvisorContext({
     settings,

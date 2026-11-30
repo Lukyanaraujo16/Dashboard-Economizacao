@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadEnvironment } from '../src/config/env.js';
 import { encryptSecret } from '../src/infrastructure/crypto/secret-box.js';
@@ -191,6 +191,16 @@ async function runIncremental(input: {
 }
 
 describe('Correção 10-C — candidatos multi-ACTIVE no incremental', () => {
+  // Pagamentos de 2026-08-31 saem da janela de 90 dias da discovery a partir de 2026-11-30.
+  // Relógio fixo (somente Date) para o cenário não envelhecer.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-05T12:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('lista multi-ACTIVE só do tenant/integration e só ACTIVE', async () => {
     const a = await seedConnected('10c-ma-iso-a');
     const b = await seedConnected('10c-ma-iso-b');
