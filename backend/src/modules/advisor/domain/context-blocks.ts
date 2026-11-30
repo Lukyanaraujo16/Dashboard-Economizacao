@@ -18,6 +18,11 @@ export const ADVISOR_CONTEXT_BLOCK_TYPES = [
   'PRESENTED_INSIGHT_FACTS',
   'CONVERSATION_HISTORY',
   'USER_QUESTION',
+  /**
+   * Orientação da plataforma para ESTE turno (oferta aceita, aviso de repetição). Vai como mensagem
+   * logo após a pergunta, não no system: no fim de ~10k chars de regras o modelo a ignorava.
+   */
+  'TURN_DIRECTIVE',
 ] as const;
 
 export type AdvisorContextBlockType = (typeof ADVISOR_CONTEXT_BLOCK_TYPES)[number];

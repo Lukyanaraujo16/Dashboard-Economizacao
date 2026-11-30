@@ -361,10 +361,10 @@ describe('Context Builder do Consultor (F13.2)', () => {
       platformInstructions: shortPlatform,
     });
 
-    // DOCUMENT_KNOWLEDGE entra via withDocumentKnowledge; COMPANY_MEMORY via send-advisor-message (ADR-053).
+    // DOCUMENT_KNOWLEDGE entra via withDocumentKnowledge; COMPANY_MEMORY e TURN_DIRECTIVE via modo agente (ADR-053).
     expect(result.blocks.map((item) => item.type)).toEqual(
       ADVISOR_CONTEXT_BLOCK_TYPES.filter(
-        (type) => type !== 'DOCUMENT_KNOWLEDGE' && type !== 'COMPANY_MEMORY',
+        (type) => type !== 'DOCUMENT_KNOWLEDGE' && type !== 'COMPANY_MEMORY' && type !== 'TURN_DIRECTIVE',
       ),
     );
     expect(legacy.blocks[0]).toMatchObject({

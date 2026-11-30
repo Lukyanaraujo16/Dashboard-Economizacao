@@ -468,6 +468,28 @@ describe('providers — histórico real', () => {
     expect(roles).toEqual(['user', 'assistant', 'user']);
     expect(bodies[0]!.max_tokens).toBe(4096);
   });
+
+  it('TURN_DIRECTIVE vai depois da pergunta e fora do system (OpenAI e Anthropic)', async () => {
+    const withDirective = (provider: 'OPENAI' | 'ANTHROPIC'): GenerationInput => ({
+      ...input(provider),
+      blocks: [
+        ...input(provider).blocks,
+        { type: 'TURN_DIRECTIVE', content: 'OFERTA ACEITA: x', trustLevel: 'PLATFORM' },
+      ],
+    });
+    const openai = capture();
+    await createOpenAiProvider({ apiKey: 'k', fetchImpl: openai.fetchImpl }).generate(withDirective('OPENAI'));
+    const openaiMessages = openai.bodies[0]!.messages as Array<{ role: string; content: string }>;
+    expect(openaiMessages[0]!.content).not.toContain('OFERTA ACEITA');
+    expect(openaiMessages.at(-1)).toEqual({ role: 'user', content: '[PLATFORM TURN_DIRECTIVE]\nOFERTA ACEITA: x' });
+    expect(openaiMessages.at(-2)!.content).toContain('e desse mês?');
+
+    const anthropic = capture();
+    await createAnthropicProvider({ apiKey: 'k', fetchImpl: anthropic.fetchImpl }).generate(withDirective('ANTHROPIC'));
+    expect(String(anthropic.bodies[0]!.system ?? '')).not.toContain('OFERTA ACEITA');
+    const last = JSON.stringify((anthropic.bodies[0]!.messages as unknown[]).at(-1));
+    expect(last.indexOf('e desse mês?')).toBeLessThan(last.indexOf('OFERTA ACEITA'));
+  });
 });
 
 describe('dashboard tools — leitura completa da Dashboard', () => {
@@ -1029,7 +1051,7 @@ describe('consultor — não repete a resposta anterior', () => {
     expect(inputs).toHaveLength(2);
     expect(inputs[0]!.blocks.some((b) => b.content === ADVISOR_AGENT_REPETITION_NUDGE)).toBe(false);
     expect(inputs[1]!.blocks.at(-1)).toEqual({
-      type: 'PLATFORM_INSTRUCTIONS',
+      type: 'TURN_DIRECTIVE',
       content: ADVISOR_AGENT_REPETITION_NUDGE,
       trustLevel: 'PLATFORM',
     });
@@ -1099,7 +1121,7 @@ describe('consultor — cenário do vídeo: "quero" / "me mostre" depois de uma 
       { role: 'user', content: 'isso é laranjeiras ou jacaraipe?' },
       { role: 'assistant', content: laranjeiras },
     ])!;
-    expect(block.type).toBe('PLATFORM_INSTRUCTIONS');
+    expect(block.type).toBe('TURN_DIRECTIVE');
     expect(block.content).toContain('os custos de Jacaraípe separados por categoria');
     expect(block.content).toMatch(/Execute AGORA exatamente essa oferta/);
   });
@@ -1125,10 +1147,40 @@ describe('consultor — cenário do vídeo: "quero" / "me mostre" depois de uma 
     await send.execute(ask('isso é laranjeiras ou jacaraipe?'));
     await send.execute(ask('quero'));
     const accepted = inputs[1]!.blocks.filter(
-      (b) => b.type === 'PLATFORM_INSTRUCTIONS' && b.content.startsWith('OFERTA ACEITA'),
+      (b) => b.type === 'TURN_DIRECTIVE' && b.content.startsWith('OFERTA ACEITA'),
     );
+    // Última coisa que o modelo lê: depois da pergunta, fora do system.
+    expect(inputs[1]!.blocks.at(-1)!.type).toBe('TURN_DIRECTIVE');
+    expect(inputs[1]!.blocks.at(-2)!.type).toBe('USER_QUESTION');
     expect(accepted).toHaveLength(1);
     expect(accepted[0]!.content).toContain('custos de Jacaraípe separados por categoria');
     expect(inputs[0]!.blocks.some((b) => b.content.startsWith('OFERTA ACEITA'))).toBe(false);
+  });
+});
+
+describe('consultor — caso de produção 30/11 (faturamento por unidade → "quero" → repetiu)', () => {
+  const billingByUnit =
+    'Em novembro/2026 ficou assim:\n- **Clínica**: R$ 66.859,05\n- **Digital**: R$ 1.250,00\nNo geral, o faturamento ficou bem concentrado na Clínica, que respondeu por 98,2% do total do mês. Se quiser, eu também posso te mostrar quanto cada uma gastou neste mês, para você ver a diferença entre faturar e consumir caixa.';
+  const repeated =
+    'Em novembro/2026, o faturamento por unidade foi:\n- **Clínica**: R$ 66.859,05\n- **Digital**: R$ 1.250,00\nAs despesas totais do mês somam R$ 118.008,58. Se quiser, posso te mostrar agora quanto cada empresa gastou neste mês para comparar faturamento e consumo de caixa.';
+  const correct =
+    'Em novembro/2026, quem mais gastou foi a Clínica:\n- **Clínica**: R$ 70.182,73\n- **Digital**: R$ 47.825,85\nA Digital responde por 40,5% das despesas e só 1,8% do faturamento.';
+
+  it('repetição com um valor novo de contexto é detectada; a resposta certa não', () => {
+    expect(isAdvisorAgentRepetition(repeated, billingByUnit)).toBe(true);
+    expect(isAdvisorAgentRepetition(correct, billingByUnit)).toBe(false);
+  });
+
+  it('detalhe que repete os totais e acrescenta várias categorias não é repetição', () => {
+    const totals = 'Laranjeiras: R$ 140.573,91. Jacaraípe: R$ 60.888,01.';
+    const detail =
+      'Laranjeiras (R$ 140.573,91): Salário R$ 42.630,30, Aluguel R$ 3.300,89, ISS R$ 4.286,44. Jacaraípe (R$ 60.888,01): Salário R$ 37.697,53, Pró-labore R$ 14.000,00.';
+    expect(isAdvisorAgentRepetition(detail, totals)).toBe(false);
+  });
+
+  it('a oferta "quanto cada uma gastou" vira OFERTA ACEITA no "quero"', () => {
+    const block = buildAdvisorAgentAcceptedOfferBlock('quero', [{ role: 'assistant', content: billingByUnit }])!;
+    expect(block.type).toBe('TURN_DIRECTIVE');
+    expect(block.content).toContain('quanto cada uma gastou neste mês');
   });
 });

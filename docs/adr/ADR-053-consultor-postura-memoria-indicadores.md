@@ -72,7 +72,15 @@ em perguntas de decisão. Nos outros casos:
    "me mostre"; até 5 palavras, todas de confirmação), o backend extrai a última frase de oferta da resposta
    anterior (`extractAdvisorAgentOffer`). Ela vai ao agente como bloco de plataforma "OFERTA ACEITA",
    mandando executar exatamente aquela oferta. O texto da oferta vai citado como dado.
-9. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+9. **Avisos de turno fora do system** (2026-11-30): "OFERTA ACEITA" e o aviso de repetição usam o bloco
+   `TURN_DIRECTIVE` (trust `PLATFORM`). Os providers o enviam como mensagem logo após a pergunta do usuário,
+   não no system prompt. No fim de ~10 mil caracteres de regras, o modelo às vezes ignorava a oferta aceita e
+   repetia a resposta anterior. Isso foi observado em produção, de forma intermitente.
+   O detector de repetição também mudou:
+   - **Valores em R$:** é repetição quando ao menos 2 valores, e ao menos metade dos valores da resposta, já estavam na resposta anterior. Antes exigia todos.
+   - **Texto:** a semelhança passa a ser medida sobre a resposta nova.
+   - **Caso real:** em produção, a resposta repetida acrescentou o total de despesas e escapou da regra antiga.
+10. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
    checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
 
 ## Consequências
