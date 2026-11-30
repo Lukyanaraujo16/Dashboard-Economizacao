@@ -300,6 +300,17 @@ export async function buildConsultantIndicators(input: {
         ? null
         : { date: balance.date.toISOString().slice(0, 10), balance: balance.balance.toString(), coverage: balance.coverage },
     cashRunwayMonths: runway,
+    // Tabela da seção 5.1 da base do consultor (aqui sobre a média de saídas, que é conservadora).
+    reserveStatus:
+      runway === null
+        ? null
+        : Number(runway) < 1
+          ? 'CRITICA: menos de 1 mês, suspender retiradas extras e gastos não essenciais'
+          : Number(runway) < 3
+            ? 'ATENCAO: 1 a 3 meses, direcionar parte da sobra para a reserva'
+            : Number(runway) <= 6
+              ? 'SAUDAVEL: 3 a 6 meses'
+              : 'EXCEDENTE: acima de 6 meses, avaliar investir o excedente ou distribuir',
     notes: [
       'billingMinusExpenses e cashResult NÃO são lucro.',
       'cashRunwayMonths = saldo bancário oficial ÷ média mensal de saídas realizadas; null = indisponível.',

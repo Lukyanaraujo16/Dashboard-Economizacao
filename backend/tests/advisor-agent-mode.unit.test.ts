@@ -13,6 +13,7 @@ import { createAdvisorAgentToolExecutor, summarizeAgentMonth } from '../src/modu
 import {
   createAdvisorDashboardToolExecutor,
   listAdvisorDashboardToolDefinitions,
+  isNonOperationalExpenseCategory,
   summarizeMonthCheckup,
   summarizeMonthExpensesByCategory,
 } from '../src/modules/advisor/domain/advisor-dashboard-tools.js';
@@ -816,6 +817,7 @@ describe('consultor — indicadores', () => {
     expect(body.averages.billing).toBe('333333.33');
     expect(body.averages.realizedOutflows).toBe('100');
     expect(body.cashRunwayMonths).toBe('10');
+    expect(body.reserveStatus).toMatch(/^EXCEDENTE/);
     expect(body.lastClosedMonth).toEqual({ monthKey: '2026-10', billing: '0', billingVsAveragePercent: '-100' });
     expect(body.notes.join(' ')).toMatch(/NÃO são lucro/);
   });
@@ -979,7 +981,8 @@ describe('consultor — despesas do mês por categoria (fecha com o card Despesa
     expect(body.detail.alreadyPaid).toBe('114655.62');
     expect(body.detail.stillToPayThisMonth).toBe('86806.30');
     // total e categorias combinadas vêm antes do detalhe pago/a pagar
-    expect(Object.keys(body).slice(0, 4)).toEqual(['status', 'monthKey', 'monthlyExpenses', 'byCategory']);
+    expect(Object.keys(body).slice(0, 3)).toEqual(['status', 'monthKey', 'monthlyExpenses']);
+    expect(Object.keys(body).indexOf('byCategory')).toBeLessThan(Object.keys(body).indexOf('detail'));
   });
 
   it('composição do estoque total avisa que não é a despesa do mês', () => {
@@ -1348,12 +1351,17 @@ describe('consultor — "Como está minha empresa?" (teste em produção 30/11)'
     });
     expect(body.cards.result).toBe('25441.94');
     expect(body.cards.resultMarginPercent).toBe('11.6');
-    expect(body.alerts).toEqual([
+    expect(body.alerts.map((alert) => alert.code)).toEqual([
       'CONTAS_A_PAGAR_VENCIDAS',
-      'SALDO_PROJETADO_NEGATIVO_EM_2027-01',
+      'SALDO_PROJETADO_NEGATIVO',
       'META_DE_FATURAMENTO_NAO_DEFINIDA',
       'TETO_DE_DESPESAS_NAO_DEFINIDO',
     ]);
+    // Vencido a pagar: pagar/renegociar, nunca "cobrar" (teste em produção 30/11).
+    expect(body.alerts[0]).toMatchObject({ amount: '3180.59' });
+    expect(body.alerts[0]!.action).toMatch(/pagar ou renegociar hoje/);
+    expect(body.alerts[0]!.action).toMatch(/Não é cobrança/);
+    expect(body.alerts[1]).toMatchObject({ monthKey: '2027-01', amount: '-152113.32' });
     expect(body.bankBalance).toMatchObject({ balance: '248409.20' });
   });
 
@@ -1361,8 +1369,54 @@ describe('consultor — "Como está minha empresa?" (teste em produção 30/11)'
     const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
     expect(text).toMatch(/chame consultant_month_checkup/);
     expect(text).toMatch(/Em diagnóstico não use "veredito: viável"/);
+    expect(text).toMatch(/conta a pagar vencida = pagar ou renegociar, nunca "cobrar"/);
+    expect(text).toMatch(/reserveStatus de consultant_indicators/);
     expect(text).toMatch(/Nunca chame de resultado ou sobra o cashResult/);
     expect(text).toMatch(/Não ofereça as categorias: traga/);
     expect(listAdvisorDashboardToolDefinitions().map((t) => t.name)).toContain('consultant_month_checkup');
+  });
+});
+
+describe('consultor — custos de cada unidade sem misturar aplicação (teste em produção 30/11)', () => {
+  it('classifica movimentações financeiras por nome, sem pegar juros de empréstimo', () => {
+    for (const name of ['Aplicação Financeira', 'Aplicações', 'Reserva de emergência', 'Aporte de capital', 'Transferência entre contas', 'Amortização de empréstimo', 'Investimentos']) {
+      expect(isNonOperationalExpenseCategory(name), name).toBe(true);
+    }
+    for (const name of ['Salário dos Colaboradores', 'Aluguel', 'Despesa de Empréstimos Bancários', 'Pró-labore', 'ISS']) {
+      expect(isNonOperationalExpenseCategory(name), name).toBe(false);
+    }
+  });
+
+  it('Laranjeiras: card R$ 138.075,22, custo operacional R$ 88.075,22 sem a aplicação de R$ 50 mil', () => {
+    const body = summarizeMonthExpensesByCategory(
+      {
+        monthKey: '2026-11',
+        monthlyExpenses: '138075.22',
+        realized: { inflows: null, outflows: '100000.00', result: null },
+        realizedByCategory: {
+          inflows: null,
+          outflows: {
+            items: [
+              { kind: 'category', key: 'a', name: 'Aplicação Financeira', amount: '50000.00', percentage: '50' },
+              { kind: 'category', key: 's', name: 'Salário dos Colaboradores', amount: '42101.60', percentage: '42' },
+              { kind: 'category', key: 'p', name: 'Pró-labore', amount: '7898.40', percentage: '8' },
+            ],
+          },
+        },
+      } as unknown as DashboardMonthlyCashFlowResponse,
+      {
+        available: true,
+        total: '38075.22',
+        items: [{ amount: '38075.22', categoryNames: ['Pró-labore'] }],
+      } as unknown as DashboardExpectedPayableDetailsResponse,
+    );
+    expect(body.monthlyExpenses).toBe('138075.22');
+    expect(body.operationalExpenses).toBe('88075.22');
+    expect(body.nonOperationalMovements).toEqual([{ name: 'Aplicação Financeira', amount: '50000' }]);
+  });
+
+  it('instrução: conclusão entre unidades usa o custo operacional', () => {
+    const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
+    expect(text).toMatch(/a conclusão sobre qual unidade pesa mais usa o custo operacional/);
   });
 });

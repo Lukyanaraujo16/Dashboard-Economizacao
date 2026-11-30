@@ -301,6 +301,18 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
 ];
 
 const MULTIPLE_CATEGORIES = 'Mais de uma categoria';
+
+/**
+ * Categorias que movimentam dinheiro sem ser custo da operação (seção 2 e 3.3 da base do consultor):
+ * aplicação/investimento/reserva, aporte, transferência entre contas, amortização/pagamento de principal.
+ * Genérico por nome (multi-tenant). "Despesa de empréstimos" (juros) continua sendo custo.
+ */
+const NON_OPERATIONAL_CATEGORY =
+  /(aplica[cç][aã]o|aplica[cç][oõ]es|investiment|reserva|aporte|transfer[eê]ncia|amortiza|resgate)/i;
+
+export function isNonOperationalExpenseCategory(name: string): boolean {
+  return NON_OPERATIONAL_CATEGORY.test(name) && !/^despesas? (com|de) /i.test(name.trim());
+}
 const NO_CATEGORY = 'Sem categoria';
 
 type CategoryTotals = Map<string, Prisma.Decimal>;
@@ -341,11 +353,24 @@ export function summarizeMonthExpensesByCategory(
   for (const [name, value] of [...paid, ...toPay]) {
     addTo(combined, name, value);
   }
+  const nonOperational = sortedTotals(
+    new Map([...combined].filter(([name]) => isNonOperationalExpenseCategory(name))),
+  );
+  const nonOperationalTotal = nonOperational.reduce(
+    (sum, item) => sum.add(new Prisma.Decimal(item.amount)),
+    new Prisma.Decimal(0),
+  );
   return {
     status: 'OK',
     monthKey: flow.monthKey,
     // Total e categorias que o usuário chama de "custos/despesas" vêm primeiro.
     monthlyExpenses: flow.monthlyExpenses,
+    // Custo da operação = card Despesas sem as movimentações financeiras (cálculo de apoio, o card não muda).
+    operationalExpenses:
+      flow.monthlyExpenses === null
+        ? null
+        : new Prisma.Decimal(flow.monthlyExpenses).sub(nonOperationalTotal).toString(),
+    nonOperationalMovements: nonOperational,
     byCategory: sortedTotals(combined),
     detail: {
       alreadyPaid: flow.realized.outflows,
@@ -354,7 +379,7 @@ export function summarizeMonthExpensesByCategory(
       stillToPayThisMonth: payables.available ? payables.total : null,
       stillToPayByCategory: sortedTotals(toPay),
     },
-    note: 'Use monthlyExpenses (card Despesas) e byCategory como "custos/despesas do mês"; percentuais sobre monthlyExpenses. detail separa o já pago do que ainda vence no mês. Categorias como aplicação financeira, empréstimo ou transferência podem não ser custo operacional.',
+    note: 'monthlyExpenses é o card Despesas. operationalExpenses = card sem nonOperationalMovements (aplicação, reserva, investimento, aporte, transferência, amortização), que movimentam dinheiro mas não são custo da operação: use-o para comparar unidades e avaliar onde economizar, citando os dois números. detail separa o já pago do que ainda vence no mês.',
   };
 }
 
@@ -386,15 +411,33 @@ export function summarizeMonthCheckup(input: {
   const negative = projectedMonths.find(
     (month) => month.projectedBalance !== null && new Prisma.Decimal(month.projectedBalance).isNegative(),
   );
-  const alerts: string[] = [];
-  if (overduePayables !== null && overduePayables.greaterThan(0)) alerts.push('CONTAS_A_PAGAR_VENCIDAS');
-  if (overdueReceivables !== null && overdueReceivables.greaterThan(0)) alerts.push('RECEBIVEIS_VENCIDOS');
-  if (result !== null && result.isNegative()) alerts.push('RESULTADO_DO_MES_NEGATIVO');
-  if (negative) alerts.push(`SALDO_PROJETADO_NEGATIVO_EM_${negative.monthKey}`);
-  if (goal.status === 'NO_TARGET') alerts.push('META_DE_FATURAMENTO_NAO_DEFINIDA');
-  if (goal.status === 'ACHIEVED' || goal.status === 'EXCEEDED') alerts.push('META_BATIDA');
-  if (ceiling.status === 'NO_TARGET') alerts.push('TETO_DE_DESPESAS_NAO_DEFINIDO');
-  if (ceiling.status === 'EXCEEDED') alerts.push('TETO_DE_DESPESAS_ESTOURADO');
+  // Cada alerta leva o valor e a ação da base do consultor (seções 4.4, 6.1, 7, 8): o lado do vencido
+  // muda a ação (a pagar → pagar/renegociar; a receber → cobrar).
+  const alerts: { code: string; amount?: string; monthKey?: string; action: string }[] = [];
+  if (overduePayables !== null && overduePayables.greaterThan(0)) {
+    alerts.push({ code: 'CONTAS_A_PAGAR_VENCIDAS', amount: overduePayables.toString(), action: 'Contas que a empresa deve e já venceram: pagar ou renegociar hoje para evitar multa e juros (seção 6.1). Não é cobrança.' });
+  }
+  if (overdueReceivables !== null && overdueReceivables.greaterThan(0)) {
+    alerts.push({ code: 'RECEBIVEIS_VENCIDOS', amount: overdueReceivables.toString(), action: 'Clientes que deviam ter pago e não pagaram: cobrar (régua de cobrança, seção 7.2).' });
+  }
+  if (result !== null && result.isNegative()) {
+    alerts.push({ code: 'RESULTADO_DO_MES_NEGATIVO', amount: result.toString(), action: 'O mês fecha com despesas acima do faturamento: rever as maiores categorias (seção 10.5).' });
+  }
+  if (negative) {
+    alerts.push({ code: 'SALDO_PROJETADO_NEGATIVO', monthKey: negative.monthKey, amount: negative.projectedBalance ?? undefined, action: 'Avisar mês e valor e sugerir, nesta ordem: antecipar cobranças, negociar prazos com fornecedores, adiar gastos não essenciais e retiradas extras, só por último crédito (seção 4.4).' });
+  }
+  if (goal.status === 'NO_TARGET') {
+    alerts.push({ code: 'META_DE_FATURAMENTO_NAO_DEFINIDA', action: 'Sugerir uma meta com base na média dos 3 meses anteriores e orientar a cadastrar em "Definir meta" (seção 8.1).' });
+  }
+  if (goal.status === 'ACHIEVED' || goal.status === 'EXCEEDED') {
+    alerts.push({ code: 'META_BATIDA', action: 'Parabenizar e sugerir o destino do excedente (seção 5.5).' });
+  }
+  if (ceiling.status === 'NO_TARGET') {
+    alerts.push({ code: 'TETO_DE_DESPESAS_NAO_DEFINIDO', action: 'Sugerir tetos pela média dos 3 meses anteriores de cada categoria (seção 8.2).' });
+  }
+  if (ceiling.status === 'EXCEEDED') {
+    alerts.push({ code: 'TETO_DE_DESPESAS_ESTOURADO', amount: ceiling.exceeded ?? undefined, action: 'Informar o excedente e o impacto na sobra do mês (seção 8.6).' });
+  }
   return {
     status: 'OK',
     monthKey: flow.monthKey,
