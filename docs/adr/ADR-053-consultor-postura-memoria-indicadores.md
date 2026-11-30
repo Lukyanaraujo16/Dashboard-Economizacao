@@ -80,7 +80,11 @@ em perguntas de decisão. Nos outros casos:
    - **Valores em R$:** é repetição quando ao menos 2 valores, e ao menos metade dos valores da resposta, já estavam na resposta anterior. Antes exigia todos.
    - **Texto:** a semelhança passa a ser medida sobre a resposta nova.
    - **Caso real:** em produção, a resposta repetida acrescentou o total de despesas e escapou da regra antiga.
-10. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+10. **Confirmação sem oferta explícita** (2026-11-30): quando a confirmação curta não tem "posso…/se quiser…" antes, o `TURN_DIRECTIVE` traz a última frase da resposta anterior como o ponto a detalhar. Ele manda usar dados das tools, manter o mesmo período e a mesma unidade, e não puxar tema de fora da conversa.
+    - O caso real foi "Vale olhar onde essa estrutura está concentrada" → "me mostre" → resposta sobre "precificação". O modelo tirou o tema da base de conhecimento do tenant, sem consultar nenhuma tool.
+    - As instruções também proíbem oferecer análises que a Dashboard não tem como entregar e usar COMPANY_MEMORY/TENANT_KNOWLEDGE como pauta.
+    - O log `advisor_agent_answered` ganhou os campos `acceptedOffer` e `companyMemoryFacts`.
+11. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
    checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
 
 ## Consequências

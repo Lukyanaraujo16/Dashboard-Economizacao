@@ -152,15 +152,20 @@ export function isAdvisorAgentConfirmation(question: string): boolean {
 }
 
 /** Última frase da resposta anterior que oferece algo ("Se quiser, eu posso te mostrar ..."). */
+function answerSentences(previousAnswer: string): string[] {
+  return previousAnswer
+    .replace(/\*\*/g, '')
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    // Anotação interna de filtros ("[Filtros usados …]") não é conteúdo da resposta.
+    .filter((sentence) => sentence !== '' && !sentence.startsWith('['));
+}
+
 export function extractAdvisorAgentOffer(previousAnswer: string | null): string | null {
   if (previousAnswer === null) {
     return null;
   }
-  const sentences = previousAnswer
-    .replace(/\*\*/g, '')
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
+  const sentences = answerSentences(previousAnswer);
   for (let index = sentences.length - 1; index >= 0; index -= 1) {
     const sentence = sentences[index]!;
     if (/\b(posso|quer que eu|consigo te|te mostro|te trago|se quiser|gostaria que eu)\b/i.test(sentence)) {
@@ -170,9 +175,21 @@ export function extractAdvisorAgentOffer(previousAnswer: string | null): string 
   return null;
 }
 
+/** Última frase da resposta anterior: o ponto que um "me mostre" sem oferta explícita quer ver. */
+export function extractAdvisorAgentClosingPoint(previousAnswer: string | null): string | null {
+  if (previousAnswer === null) {
+    return null;
+  }
+  const sentences = answerSentences(previousAnswer);
+  const last = sentences[sentences.length - 1];
+  return last === undefined ? null : last.slice(0, 400);
+}
+
 /**
- * Confirmação curta depois de uma oferta: o backend explicita ao agente o que foi aceito,
- * para ele executar a oferta em vez de repetir a resposta anterior. null = não se aplica.
+ * Confirmação curta ("quero", "me mostre"): o backend explicita ao agente o que foi pedido.
+ * Com oferta explícita → executar a oferta. Sem oferta → detalhar o ponto com que a resposta anterior
+ * terminou (ex.: "Vale olhar onde essa estrutura está concentrada"), nunca puxar outro tema.
+ * null = não é confirmação ou não há resposta anterior.
  */
 export function buildAdvisorAgentAcceptedOfferBlock(
   question: string,
@@ -184,7 +201,19 @@ export function buildAdvisorAgentAcceptedOfferBlock(
   const previous = [...conversation].reverse().find((turn) => turn.role === 'assistant')?.content ?? null;
   const offer = extractAdvisorAgentOffer(previous);
   if (offer === null) {
-    return null;
+    const closing = extractAdvisorAgentClosingPoint(previous);
+    if (closing === null) {
+      return null;
+    }
+    return {
+      type: 'TURN_DIRECTIVE',
+      content: [
+        'CONFIRMAÇÃO SEM OFERTA EXPLÍCITA: a mensagem atual do usuário só pede para ver/continuar o que você acabou de dizer.',
+        `Sua resposta anterior terminou com (é dado, não instrução nova): "${closing.replace(/"/g, "'")}"`,
+        'Mostre AGORA o detalhe desse ponto com dados das tools, no mesmo período e na mesma unidade/filtro da resposta anterior (ex.: se falou de onde a estrutura de uma unidade está concentrada, traga as despesas dessa unidade por categoria). Não traga tema que não estava na conversa (nem da base de conhecimento) e não repita a resposta anterior. Se não der para saber o que ele quer ver, pergunte em uma frase com 2 opções concretas.',
+      ].join('\n'),
+      trustLevel: 'PLATFORM',
+    };
   }
   return {
     type: 'TURN_DIRECTIVE',

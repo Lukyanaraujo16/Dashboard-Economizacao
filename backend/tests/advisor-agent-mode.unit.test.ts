@@ -1134,7 +1134,7 @@ describe('consultor — cenário do vídeo: "quero" / "me mostre" depois de uma 
   });
 
   it('sem oferta na resposta anterior ou pergunta nova, nada é injetado', () => {
-    expect(buildAdvisorAgentAcceptedOfferBlock('quero', [{ role: 'assistant', content: 'Faturamento: R$ 10,00.' }])).toBeNull();
+    expect(buildAdvisorAgentAcceptedOfferBlock('quero', [])).toBeNull();
     expect(buildAdvisorAgentAcceptedOfferBlock('quero as categorias', [{ role: 'assistant', content: laranjeiras }])).toBeNull();
   });
 
@@ -1182,5 +1182,46 @@ describe('consultor — caso de produção 30/11 (faturamento por unidade → "q
     const block = buildAdvisorAgentAcceptedOfferBlock('quero', [{ role: 'assistant', content: billingByUnit }])!;
     expect(block.type).toBe('TURN_DIRECTIVE');
     expect(block.content).toContain('quanto cada uma gastou neste mês');
+  });
+});
+
+describe('consultor — ofertas entregáveis e sem puxar outro assunto', () => {
+  it('instruções proíbem oferecer o que a Dashboard não tem e puxar tema da memória', () => {
+    const text = buildAdvisorAgentInstructions({
+      todayKey: '2026-11-30',
+      currentMonthKey: '2026-11',
+      selectedMonthKey: '2026-11',
+    });
+    expect(text).toMatch(/Não ofereça o que depende de dado que a Dashboard não tem \(preço por serviço/);
+    expect(text).toMatch(/Não puxe temas que não foram falados/);
+  });
+});
+
+describe('consultor — caso de produção 30/11: "me mostre" sem oferta virou "precificação"', () => {
+  const previous = [
+    'Em **novembro/2026**, quem mais gastou foi a **Clínica**, com **R$ 70.182,73** em despesas.',
+    '- **Clínica:** **R$ 70.182,73**\n- **Digital:** **R$ 47.825,85**',
+    'A Clínica ainda faturou mais, mas a **Digital consumiu um volume alto de caixa para o faturamento que teve**.',
+    'O principal alerta é esse descompasso, porque a Digital respondeu por **40,5% das despesas** e só **1,8% do faturamento** no mês. **Vale olhar onde essa estrutura está concentrada e se esse custo está gerando retorno suficiente.**',
+  ].join('\n\n');
+
+  it('sem "posso…", o agente recebe o ponto final da resposta como o que mostrar, com a unidade', () => {
+    const block = buildAdvisorAgentAcceptedOfferBlock('me mostre', [
+      { role: 'user', content: 'quero' },
+      { role: 'assistant', content: `${previous}\n\n[Filtros usados nesta resposta: período 2026-11]` },
+    ])!;
+    expect(block.type).toBe('TURN_DIRECTIVE');
+    expect(block.content).toMatch(/^CONFIRMAÇÃO SEM OFERTA EXPLÍCITA/);
+    expect(block.content).toContain('Vale olhar onde essa estrutura está concentrada e se esse custo está gerando retorno suficiente.');
+    expect(block.content).not.toContain('[Filtros');
+    expect(block.content).toMatch(/Não traga tema que não estava na conversa \(nem da base de conhecimento\)/);
+  });
+
+  it('com oferta explícita, continua usando OFERTA ACEITA', () => {
+    const block = buildAdvisorAgentAcceptedOfferBlock('me mostre', [
+      { role: 'assistant', content: `${previous} Se quiser, eu posso abrir as despesas da Digital por categoria.` },
+    ])!;
+    expect(block.content).toMatch(/^OFERTA ACEITA/);
+    expect(block.content).toContain('abrir as despesas da Digital por categoria');
   });
 });

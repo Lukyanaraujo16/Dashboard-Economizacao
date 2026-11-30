@@ -2091,6 +2091,9 @@ async function answerWithAdvisorAgent(input: {
         currentMonthKey,
         selectedMonthKey: built.monthKey,
         historyTurns: conversation.length,
+        // Turno que só confirmou uma oferta anterior (sem o texto da oferta no log).
+        acceptedOffer: acceptedOffer !== null,
+        companyMemoryFacts: companyMemory?.length ?? 0,
       }),
     );
     const consultantMessage = await deps.conversations.createMessage(tenantId, input.conversationId, {
