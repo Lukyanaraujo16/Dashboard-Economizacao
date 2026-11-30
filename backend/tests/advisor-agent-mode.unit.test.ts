@@ -1289,3 +1289,18 @@ describe('consultor — caso Clinica Life 30/11: reserva, insights de competênc
     expect(result.text).toMatch(/CBS e IBS/);
   });
 });
+
+describe('consultor — caso Clinica Life 15:50: "me mostre" → "Me mostrou, sim"', () => {
+  it('instruções proíbem ecoar a mensagem do usuário no início', () => {
+    const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
+    expect(text).toMatch(/Não comece ecoando a mensagem do usuário \("Me mostrou, sim"/);
+  });
+
+  it('a oferta "versão mais prática para gestor" vira OFERTA ACEITA', () => {
+    const previous =
+      '**Resumo técnico curto:** sai um modelo mais fragmentado, entra um sistema mais padronizado. Se você quiser, eu posso transformar isso em uma versão **ainda mais prática para gestor**, dizendo o que muda em **preço, imposto e caixa**.';
+    const block = buildAdvisorAgentAcceptedOfferBlock('me mostre', [{ role: 'assistant', content: previous }])!;
+    expect(block.content).toMatch(/^OFERTA ACEITA/);
+    expect(block.content).toContain('ainda mais prática para gestor, dizendo o que muda em preço, imposto e caixa');
+  });
+});

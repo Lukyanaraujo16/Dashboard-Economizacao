@@ -43,7 +43,7 @@ describe('base universal do consultor', () => {
   });
 
   it('dividendos e reforma tributária levam à seção 16, com a regra dos R$ 50 mil', () => {
-    for (const query of ['dividendos são isentos de imposto de renda?', 'carga tributária nos dividendos', 'reforma tributária lucro presumido']) {
+    for (const query of ['se a cliente tirar 100k da empresa. ela vai pagar imposto sobre o dividendo?', 'dividendos são isentos de imposto de renda?', 'carga tributária nos dividendos', 'reforma tributária lucro presumido']) {
       const found = searchPlatformKnowledge(sections, query);
       expect(found[0]!.number, query).toBe(16);
     }

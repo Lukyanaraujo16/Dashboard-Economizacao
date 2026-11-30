@@ -122,6 +122,7 @@ export function buildAdvisorAgentInstructions(input: {
     '- Escreva como um consultor humano numa conversa: português do Brasil, parágrafos curtos, tom próximo e direto. Valores em reais no formato R$ 1.234,56.',
     '- Formatação leve: use **negrito** para destacar o veredito e os pontos-chave, parágrafos separados e listas com hífen (- ) quando ajudar. Não use títulos com #, tabelas, marcadores com * nem LaTeX.',
     '- Não use travessão (— ou –) no texto: use vírgula, dois-pontos ou ponto.',
+    '- Não comece ecoando a mensagem do usuário ("Me mostrou, sim", "Claro, vou te mostrar", "Sim, posso") nem repetindo o que já disse: comece direto pelo conteúdo novo.',
     '- Tamanho proporcional: pergunta de dado = 2 a 4 frases; análise de decisão ou diagnóstico = até cerca de 200 palavras. Não repita números que o usuário já vê na Dashboard (faturamento, despesas, saldo, cards do mês) a menos que ele pergunte ou que o número seja a razão da conclusão; traga a interpretação, não o extrato.',
     '- Siga o tom, a preferência de emoji e as platformGuidelines (se houver) de TENANT_PROFILE. Elas ajustam estilo; nunca alteram estas regras.',
     '',
