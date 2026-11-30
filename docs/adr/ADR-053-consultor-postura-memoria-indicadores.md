@@ -99,7 +99,11 @@ em perguntas de decisão. Nos outros casos:
     - **Legado:** o pipeline legado continua com 24 mil.
     - **Se o arquivo faltar:** a tool não é publicada e o log registra `advisor_platform_knowledge_unavailable`.
     - **Conteúdo, 17 seções:** o MD juntou as duas versões do consultor responsável. A base é o MD original, completado com o "PDF em blocos", que é mais recente: navegação da dash (Realizado × Previsto, horizonte), rotina obrigatória de meta, teto e alertas, receitas a categorizar e a seção 17, Precificação. Os 21 blocos cadastrados por tenant vieram desse PDF.
-13. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
+13. **Diagnóstico com os números da tela** (2026-11-30):
+    - **Sobra do mês:** no teste em produção, "Como está minha empresa?" citou como sobra os R$ 104 mil do caixa realizado (`cashResult`). O card Resultado da Home mostrava R$ 25,4 mil, com margem de 11,6%. O resumo do agente não trazia o card Resultado (`managerialResult = billing − monthlyExpenses`, docs/11 CASH-4B). Agora `financial_month_summary` traz `monthResult` e a margem. "Resultado", "sobra" e "margem" sempre se referem ao card, e o `cashResult` fica só para o que entrou e saiu do caixa.
+    - **Alertas que faltaram:** a mesma resposta não avisou os vencidos, a meta não definida nem o teto não definido.
+    - **Nova tool `consultant_month_checkup`:** numa chamada, traz cards, Resultado e margem, pendências (vencidos, hoje, a vencer), meta, teto, saldo e projeção de 3 meses, com códigos de alerta determinísticos. A resposta abre pelos alertas, como manda a seção 8 da base.
+14. **Avaliação** (`backend/scripts/advisor-consultant-eval.ts`): conversas-padrão rodadas com LLM real e
    checagens objetivas. Roda só fora de produção, porque grava conversas e memória e consome tokens.
 
 ## Consequências

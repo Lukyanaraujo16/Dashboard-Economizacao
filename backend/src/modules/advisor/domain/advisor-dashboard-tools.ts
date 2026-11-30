@@ -1,8 +1,11 @@
 import { Prisma } from '../../../generated/prisma/client.js';
 import { ValidationError } from '../../../shared/errors/application-error.js';
 import type {
+  DashboardCashExpectedHorizonResponse,
   DashboardExpectedPayableDetailsResponse,
+  DashboardExpenseCeilingResponse,
   DashboardMonthlyCashFlowResponse,
+  DashboardRevenueGoalResponse,
 } from '../../dashboard/domain/types.js';
 import type { AuthenticatedRequestContext } from '../../auth/domain/authentication-context.js';
 import type { DashboardOverviewFacade } from '../../dashboard/services/dashboard-overview.facade.js';
@@ -142,6 +145,22 @@ export const ADVISOR_DASHBOARD_TOOLS: readonly DashboardTool[] = [
       'Composição por categoria do ESTOQUE TOTAL a receber em aberto (todos os vencimentos). NÃO é o faturamento do mês.',
     params: ['costCenter'],
     run: (f, a, q) => f.getReceivableComposition(a, parseDashboardCostCenterQuery(q)),
+  },
+  {
+    name: 'consultant_month_checkup',
+    description:
+      'Diagnóstico do mês corrente em UMA chamada, com os números exatos dos cards da Home: Faturamento, Despesas, Resultado (faturamento − despesas) e margem, A receber e Contas a pagar (vencidos, hoje, a vencer), meta de faturamento, teto de despesas, saldo bancário e saldo projetado nos próximos 3 meses, mais a lista de alertas (códigos). Use em "como está minha empresa?", diagnóstico, fechamento do mês e antes de decisões.',
+    params: ['costCenter'],
+    run: async (f, a, q) => {
+      const costCenterId = parseDashboardCostCenterQuery(q);
+      const [flow, goal, ceiling, horizon] = await Promise.all([
+        f.getMonthlyCashFlow(a, null, costCenterId, null),
+        f.getRevenueGoal(a, null, costCenterId),
+        f.getExpenseCeiling(a, null, costCenterId),
+        f.getCashExpectedHorizon(a, { monthKey: null, horizon: 3, costCenterId, categoryId: null }),
+      ]);
+      return summarizeMonthCheckup({ flow, goal, ceiling, horizon });
+    },
   },
   {
     name: 'dashboard_month_expenses_by_category',
@@ -336,6 +355,82 @@ export function summarizeMonthExpensesByCategory(
       stillToPayByCategory: sortedTotals(toPay),
     },
     note: 'Use monthlyExpenses (card Despesas) e byCategory como "custos/despesas do mês"; percentuais sobre monthlyExpenses. detail separa o já pago do que ainda vence no mês. Categorias como aplicação financeira, empréstimo ou transferência podem não ser custo operacional.',
+  };
+}
+
+function decimalOrNull(value: string | null | undefined): Prisma.Decimal | null {
+  return value === null || value === undefined ? null : new Prisma.Decimal(value);
+}
+
+/**
+ * Checkup do mês: mesmos números dos cards (Resultado = billing − monthlyExpenses, docs/11 CASH-4B)
+ * e códigos de alerta determinísticos para o agente abrir a resposta (rotina da seção 8 da base).
+ */
+export function summarizeMonthCheckup(input: {
+  readonly flow: DashboardMonthlyCashFlowResponse;
+  readonly goal: DashboardRevenueGoalResponse;
+  readonly ceiling: DashboardExpenseCeilingResponse;
+  readonly horizon: DashboardCashExpectedHorizonResponse;
+}) {
+  const { flow, goal, ceiling, horizon } = input;
+  const billing = decimalOrNull(flow.billing);
+  const expenses = decimalOrNull(flow.monthlyExpenses);
+  const result = billing !== null && expenses !== null ? billing.sub(expenses) : null;
+  const overduePayables = decimalOrNull(flow.stock.payables.overdue);
+  const overdueReceivables = decimalOrNull(flow.stock.receivables.overdue);
+  const projection = horizon.projection;
+  const projectedMonths = (projection?.available ? projection.months : []).map((month) => ({
+    monthKey: month.monthKey,
+    projectedBalance: month.projectedBalance,
+  }));
+  const negative = projectedMonths.find(
+    (month) => month.projectedBalance !== null && new Prisma.Decimal(month.projectedBalance).isNegative(),
+  );
+  const alerts: string[] = [];
+  if (overduePayables !== null && overduePayables.greaterThan(0)) alerts.push('CONTAS_A_PAGAR_VENCIDAS');
+  if (overdueReceivables !== null && overdueReceivables.greaterThan(0)) alerts.push('RECEBIVEIS_VENCIDOS');
+  if (result !== null && result.isNegative()) alerts.push('RESULTADO_DO_MES_NEGATIVO');
+  if (negative) alerts.push(`SALDO_PROJETADO_NEGATIVO_EM_${negative.monthKey}`);
+  if (goal.status === 'NO_TARGET') alerts.push('META_DE_FATURAMENTO_NAO_DEFINIDA');
+  if (goal.status === 'ACHIEVED' || goal.status === 'EXCEEDED') alerts.push('META_BATIDA');
+  if (ceiling.status === 'NO_TARGET') alerts.push('TETO_DE_DESPESAS_NAO_DEFINIDO');
+  if (ceiling.status === 'EXCEEDED') alerts.push('TETO_DE_DESPESAS_ESTOURADO');
+  return {
+    status: 'OK',
+    monthKey: flow.monthKey,
+    cards: {
+      billing: flow.billing,
+      expenses: flow.monthlyExpenses,
+      result: result === null ? null : result.toString(),
+      resultMarginPercent:
+        result !== null && billing !== null && !billing.isZero()
+          ? result.div(billing).mul(100).toDecimalPlaces(1).toString()
+          : null,
+      receivablesPending: flow.stock.receivables,
+      payablesPending: flow.stock.payables,
+    },
+    revenueGoal: {
+      status: goal.status,
+      target: goal.target,
+      actual: goal.actual,
+      achievementRate: goal.achievementRate,
+      remaining: goal.remaining,
+    },
+    expenseCeiling: {
+      status: ceiling.status,
+      ceiling: ceiling.ceiling,
+      consumedRate: ceiling.consumedRate,
+      available: ceiling.available,
+      exceeded: ceiling.exceeded,
+    },
+    bankBalance: projection?.base ?? null,
+    projectedBalance: projectedMonths,
+    alerts,
+    notes: [
+      'cards.result é o card Resultado da Home (faturamento − despesas do mês). Não é lucro contábil.',
+      'Saldo projetado considera só títulos já lançados; meses à frente tendem a parecer piores.',
+      'Abra a resposta com os alertas (até 3 linhas, em linguagem simples), depois o diagnóstico.',
+    ],
   };
 }
 

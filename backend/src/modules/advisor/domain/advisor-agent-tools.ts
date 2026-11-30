@@ -49,7 +49,7 @@ export const AGENT_EXTRA_TOOLS: readonly AdvisorAnalyticalToolDefinition[] = [
   {
     name: AGENT_MONTH_SUMMARY_TOOL_NAME,
     description:
-      'Resumo oficial de UM mês da empresa inteira: faturamento, despesas, entradas/saídas realizadas, resultado de caixa, previsto a receber/pagar no prazo, vencidos do mês, cards "A receber" e "Contas a pagar" do mês (monthPendingReceivables/monthPendingPayables). "Custos/gastos/despesas" = campo expenses (card Despesas), nunca realizedOutflows. Para categorias use dashboard_month_expenses_by_category. Funciona para meses passados, atual e futuros (futuro = projeção pelos títulos em aberto).',
+      'Resumo oficial de UM mês da empresa inteira: faturamento, despesas, resultado do mês (monthResult = card Resultado da Home = faturamento − despesas, com margem), entradas/saídas realizadas, resultado de caixa realizado (cashResult, só o que já entrou − saiu), previsto a receber/pagar no prazo, vencidos do mês, cards "A receber" e "Contas a pagar" do mês (monthPendingReceivables/monthPendingPayables). "Custos/gastos/despesas" = campo expenses (card Despesas), nunca realizedOutflows. Para categorias use dashboard_month_expenses_by_category. Funciona para meses passados, atual e futuros (futuro = projeção pelos títulos em aberto).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -143,10 +143,19 @@ function amount(value: Prisma.Decimal | null | undefined): string | null {
 
 /** Projeção compacta das peças oficiais do mês. null = indisponível (nunca zero). */
 export function summarizeAgentMonth(flow: MonthlyCashFlow) {
+  const billing = monthlyBilling(flow);
+  const expenses = monthlyExpenses(flow);
+  // Card "Resultado" da Home: managerialResult = billing − monthlyExpenses (docs/11, CASH-4B).
+  const result = billing !== null && expenses !== null ? billing.sub(expenses) : null;
   return {
     monthKey: flow.monthKey,
-    billing: amount(monthlyBilling(flow)),
-    expenses: amount(monthlyExpenses(flow)),
+    billing: amount(billing),
+    expenses: amount(expenses),
+    monthResult: amount(result),
+    monthResultMarginPercent:
+      result !== null && billing !== null && !billing.isZero()
+        ? result.div(billing).mul(100).toDecimalPlaces(1).toString()
+        : null,
     realizedInflows: amount(flow.realized.inflows),
     realizedOutflows: amount(flow.realized.outflows),
     cashResult: amount(flow.realized.result),

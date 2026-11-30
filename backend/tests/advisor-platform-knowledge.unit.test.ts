@@ -92,6 +92,17 @@ describe('base universal do consultor', () => {
     expect(parsePlatformKnowledge('sem seções')).toEqual([]);
   });
 
+  it('instruções: imposto em caso concreto responde como consultor (valor, caminho que evita, pergunta, contador)', () => {
+    const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
+    expect(text).toMatch(/não diga "a regra que eu tenho aqui", "minha base"/);
+    expect(text).toMatch(/dividir a retirada em meses de até R\$ 50 mil por sócio, sem retenção/);
+    expect(text).toMatch(/faça isso como UMA pergunta ao cliente, não como ressalva solta/);
+    // a base sustenta o caminho prático e a pergunta sobre lucros antigos
+    const dividends = sections.find((section) => section.number === 16)!.body;
+    expect(dividends).toMatch(/Distribuir de forma recorrente, respeitando o limite mensal/);
+    expect(dividends).toMatch(/A IA pergunta se existe essa aprovação/);
+  });
+
   it('instruções: impostos só pela base, nunca de memória', () => {
     const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
     expect(text).toMatch(/Impostos e legislação: responda SOMENTE com o que está na base/);

@@ -9,10 +9,11 @@ import { createFakeIaProvider } from '../src/infrastructure/ai/fake-ia-provider.
 import { createOpenAiProvider } from '../src/infrastructure/ai/openai-provider.js';
 import { createAnthropicProvider } from '../src/infrastructure/ai/anthropic-provider.js';
 import type { GenerationInput, GenerationOutput, IaProvider } from '../src/infrastructure/ai/types.js';
-import { createAdvisorAgentToolExecutor } from '../src/modules/advisor/domain/advisor-agent-tools.js';
+import { createAdvisorAgentToolExecutor, summarizeAgentMonth } from '../src/modules/advisor/domain/advisor-agent-tools.js';
 import {
   createAdvisorDashboardToolExecutor,
   listAdvisorDashboardToolDefinitions,
+  summarizeMonthCheckup,
   summarizeMonthExpensesByCategory,
 } from '../src/modules/advisor/domain/advisor-dashboard-tools.js';
 import type {
@@ -1302,5 +1303,66 @@ describe('consultor — caso Clinica Life 15:50: "me mostre" → "Me mostrou, si
     const block = buildAdvisorAgentAcceptedOfferBlock('me mostre', [{ role: 'assistant', content: previous }])!;
     expect(block.content).toMatch(/^OFERTA ACEITA/);
     expect(block.content).toContain('ainda mais prática para gestor, dizendo o que muda em preço, imposto e caixa');
+  });
+});
+
+describe('consultor — "Como está minha empresa?" (teste em produção 30/11)', () => {
+  it('resumo do mês traz o card Resultado (faturamento − despesas), não o caixa realizado', () => {
+    const month = flow('2026-11', '218887.85', '0');
+    const withExpenses = {
+      ...month,
+      realized: { ...month.realized, outflows: d('114655.62'), result: d('104232.23') },
+      expected: { ...month.expected, payables: d('78790.29') },
+    } as MonthlyCashFlow;
+    const summary = summarizeAgentMonth(withExpenses);
+    expect(summary.monthResult).toBe('25441.94');
+    expect(summary.monthResultMarginPercent).toBe('11.6');
+    expect(summary.cashResult).toBe('104232.23');
+  });
+
+  it('checkup: números dos cards e alertas de vencidos, meta/teto não definidos e projeção negativa', () => {
+    const body = summarizeMonthCheckup({
+      flow: {
+        monthKey: '2026-11',
+        billing: '218887.85',
+        monthlyExpenses: '193445.91',
+        stock: {
+          receivables: { open: '0', overdue: '0', dueToday: '0', upcoming: '0' },
+          payables: { open: '81970.88', overdue: '3180.59', dueToday: '78790.29', upcoming: '0' },
+        },
+      } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['flow'],
+      goal: { status: 'NO_TARGET', target: null, actual: '218887.85', achievementRate: null, remaining: null } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['goal'],
+      ceiling: { status: 'NO_TARGET', ceiling: null, consumedRate: null, available: null, exceeded: null } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['ceiling'],
+      horizon: {
+        projection: {
+          available: true,
+          unavailableReason: null,
+          base: { date: '2026-11-30', balance: '248409.20', coverage: 'available' },
+          months: [
+            { monthKey: '2026-11', projectedBalance: '166438.32' },
+            { monthKey: '2026-12', projectedBalance: '5096.04' },
+            { monthKey: '2027-01', projectedBalance: '-152113.32' },
+          ],
+        },
+      } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['horizon'],
+    });
+    expect(body.cards.result).toBe('25441.94');
+    expect(body.cards.resultMarginPercent).toBe('11.6');
+    expect(body.alerts).toEqual([
+      'CONTAS_A_PAGAR_VENCIDAS',
+      'SALDO_PROJETADO_NEGATIVO_EM_2027-01',
+      'META_DE_FATURAMENTO_NAO_DEFINIDA',
+      'TETO_DE_DESPESAS_NAO_DEFINIDO',
+    ]);
+    expect(body.bankBalance).toMatchObject({ balance: '248409.20' });
+  });
+
+  it('instruções: diagnóstico pelo checkup, resultado pelo card, custos por unidade já com categorias', () => {
+    const text = buildAdvisorAgentInstructions({ todayKey: '2026-11-30', currentMonthKey: '2026-11', selectedMonthKey: '2026-11' });
+    expect(text).toMatch(/chame consultant_month_checkup/);
+    expect(text).toMatch(/Em diagnóstico não use "veredito: viável"/);
+    expect(text).toMatch(/Nunca chame de resultado ou sobra o cashResult/);
+    expect(text).toMatch(/Não ofereça as categorias: traga/);
+    expect(listAdvisorDashboardToolDefinitions().map((t) => t.name)).toContain('consultant_month_checkup');
   });
 });
