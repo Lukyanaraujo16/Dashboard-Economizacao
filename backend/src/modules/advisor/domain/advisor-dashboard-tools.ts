@@ -360,17 +360,24 @@ export function summarizeMonthExpensesByCategory(
     (sum, item) => sum.add(new Prisma.Decimal(item.amount)),
     new Prisma.Decimal(0),
   );
+  const operational =
+    flow.monthlyExpenses === null ? null : new Prisma.Decimal(flow.monthlyExpenses).sub(nonOperationalTotal);
+  const billing = decimalOrNull(flow.billing);
   return {
     status: 'OK',
     monthKey: flow.monthKey,
     // Total e categorias que o usuário chama de "custos/despesas" vêm primeiro.
     monthlyExpenses: flow.monthlyExpenses,
     // Custo da operação = card Despesas sem as movimentações financeiras (cálculo de apoio, o card não muda).
-    operationalExpenses:
-      flow.monthlyExpenses === null
-        ? null
-        : new Prisma.Decimal(flow.monthlyExpenses).sub(nonOperationalTotal).toString(),
+    operationalExpenses: operational === null ? null : operational.toString(),
     nonOperationalMovements: nonOperational,
+    // Faturamento do mesmo escopo (empresa ou unidade) para comparar com o custo da operação.
+    billing: billing === null ? null : flow.billing,
+    operationalResult: operational === null || billing === null ? null : billing.sub(operational).toString(),
+    operationalMarginPercent:
+      operational === null || billing === null || billing.isZero()
+        ? null
+        : billing.sub(operational).div(billing).mul(100).toDecimalPlaces(1).toString(),
     byCategory: sortedTotals(combined),
     detail: {
       alreadyPaid: flow.realized.outflows,
@@ -424,10 +431,44 @@ export function summarizeMonthCheckup(input: {
     alerts.push({ code: 'RESULTADO_DO_MES_NEGATIVO', amount: result.toString(), action: 'O mês fecha com despesas acima do faturamento: rever as maiores categorias (seção 10.5).' });
   }
   if (negative) {
-    alerts.push({ code: 'SALDO_PROJETADO_NEGATIVO', monthKey: negative.monthKey, amount: negative.projectedBalance ?? undefined, action: 'Avisar mês e valor e sugerir, nesta ordem: antecipar cobranças, negociar prazos com fornecedores, adiar gastos não essenciais e retiradas extras, só por último crédito (seção 4.4).' });
+    // Seção 4.4, na ordem; cobrar só entra quando existe o que receber (A receber do mês ou vencidos).
+    const toCollect = [flow.stock.receivables.open, flow.overdue.receivables].some(
+      (value) => value !== null && new Prisma.Decimal(value).greaterThan(0),
+    );
+    const steps = [
+      ...(toCollect ? ['antecipar cobranças e cobrar os vencidos'] : []),
+      'negociar novos prazos com fornecedores antes do vencimento',
+      'adiar gastos não essenciais e retiradas extras dos sócios',
+      'só por último, crédito ou antecipação de recebíveis',
+    ];
+    alerts.push({
+      code: 'SALDO_PROJETADO_NEGATIVO',
+      monthKey: negative.monthKey,
+      amount: negative.projectedBalance ?? undefined,
+      action: `Avisar mês e valor e sugerir, nesta ordem: ${steps.join('; ')} (seção 4.4).${toCollect ? '' : ' Não há valores a receber em aberto: não sugira cobrar.'}`,
+    });
   }
   if (goal.status === 'NO_TARGET') {
-    alerts.push({ code: 'META_DE_FATURAMENTO_NAO_DEFINIDA', action: 'Sugerir uma meta com base na média dos 3 meses anteriores e orientar a cadastrar em "Definir meta" (seção 8.1).' });
+    // Seção 8.1: sem meta cadastrada, sugerir pela média de faturamento dos 3 meses anteriores.
+    const previous = goal.history
+      .filter((point) => point.monthKey < flow.monthKey && point.actual !== null)
+      .slice(-3);
+    const suggested =
+      previous.length === 0
+        ? null
+        : previous
+            .reduce((sum, point) => sum.add(new Prisma.Decimal(point.actual!)), new Prisma.Decimal(0))
+            .div(previous.length)
+            .toDecimalPlaces(2)
+            .toString();
+    alerts.push({
+      code: 'META_DE_FATURAMENTO_NAO_DEFINIDA',
+      ...(suggested === null ? {} : { amount: suggested }),
+      action:
+        suggested === null
+          ? 'Sugerir que o cliente defina uma meta em "Definir meta" (seção 8.1).'
+          : `Sugerir como meta de referência a média de faturamento dos ${previous.length} meses anteriores (amount), deixando claro que é sugestão, e orientar a cadastrar em "Definir meta" (seção 8.1).`,
+    });
   }
   if (goal.status === 'ACHIEVED' || goal.status === 'EXCEEDED') {
     alerts.push({ code: 'META_BATIDA', action: 'Parabenizar e sugerir o destino do excedente (seção 5.5).' });

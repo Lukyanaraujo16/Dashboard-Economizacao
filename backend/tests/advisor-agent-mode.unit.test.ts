@@ -1333,8 +1333,22 @@ describe('consultor — "Como está minha empresa?" (teste em produção 30/11)'
           receivables: { open: '0', overdue: '0', dueToday: '0', upcoming: '0' },
           payables: { open: '81970.88', overdue: '3180.59', dueToday: '78790.29', upcoming: '0' },
         },
+        overdue: { receivables: '0', payables: '3180.59', ofMonth: { receivables: '0', payables: '3180.59' } },
       } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['flow'],
-      goal: { status: 'NO_TARGET', target: null, actual: '218887.85', achievementRate: null, remaining: null } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['goal'],
+      goal: {
+        status: 'NO_TARGET',
+        target: null,
+        actual: '218887.85',
+        achievementRate: null,
+        remaining: null,
+        history: [
+          { monthKey: '2026-07', actual: '150000.00' },
+          { monthKey: '2026-08', actual: '170000.00' },
+          { monthKey: '2026-09', actual: '180000.00' },
+          { monthKey: '2026-10', actual: '190000.00' },
+          { monthKey: '2026-11', actual: '218887.85' },
+        ],
+      } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['goal'],
       ceiling: { status: 'NO_TARGET', ceiling: null, consumedRate: null, available: null, exceeded: null } as unknown as Parameters<typeof summarizeMonthCheckup>[0]['ceiling'],
       horizon: {
         projection: {
@@ -1362,6 +1376,11 @@ describe('consultor — "Como está minha empresa?" (teste em produção 30/11)'
     expect(body.alerts[0]!.action).toMatch(/pagar ou renegociar hoje/);
     expect(body.alerts[0]!.action).toMatch(/Não é cobrança/);
     expect(body.alerts[1]).toMatchObject({ monthKey: '2027-01', amount: '-152113.32' });
+    // A receber zerado: não sugerir cobrança (teste em produção 30/11).
+    expect(body.alerts[1]!.action).not.toMatch(/antecipar cobranças/);
+    expect(body.alerts[1]!.action).toMatch(/Não há valores a receber em aberto: não sugira cobrar/);
+    // Meta sugerida = média dos 3 meses anteriores ao mês corrente (ago, set, out).
+    expect(body.alerts[2]).toMatchObject({ code: 'META_DE_FATURAMENTO_NAO_DEFINIDA', amount: '180000' });
     expect(body.bankBalance).toMatchObject({ balance: '248409.20' });
   });
 
@@ -1391,6 +1410,7 @@ describe('consultor — custos de cada unidade sem misturar aplicação (teste e
     const body = summarizeMonthExpensesByCategory(
       {
         monthKey: '2026-11',
+        billing: '145295.91',
         monthlyExpenses: '138075.22',
         realized: { inflows: null, outflows: '100000.00', result: null },
         realizedByCategory: {
@@ -1412,6 +1432,9 @@ describe('consultor — custos de cada unidade sem misturar aplicação (teste e
     );
     expect(body.monthlyExpenses).toBe('138075.22');
     expect(body.operationalExpenses).toBe('88075.22');
+    expect(body.billing).toBe('145295.91');
+    expect(body.operationalResult).toBe('57220.69');
+    expect(body.operationalMarginPercent).toBe('39.4');
     expect(body.nonOperationalMovements).toEqual([{ name: 'Aplicação Financeira', amount: '50000' }]);
   });
 
